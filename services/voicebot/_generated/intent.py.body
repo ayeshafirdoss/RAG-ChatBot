@@ -1,0 +1,80 @@
+def _is_goodbye_text(text: str) -> bool:
+    t = (text or "").lower()
+    return any(k in t for k in (
+        "goodbye", "bye", "thank you for calling", "have a great day", "take care"
+    ))
+
+
+def _is_affirmative(text: str) -> bool:
+    t = (text or "").strip().lower()
+    return any(
+        phrase in t
+        for phrase in ("yes", "yeah", "yep", "sure", "please do", "ok", "okay", "go ahead", "please transfer", "transfer")
+    )
+
+
+def _is_negative(text: str) -> bool:
+    t = (text or "").strip().lower()
+    return any(phrase in t for phrase in ("no", "nope", "not now", "don't", "do not", "later"))
+
+
+def _is_issue_description(text: str) -> bool:
+    if not text:
+        return False
+    cleaned = text.strip()
+    if len(cleaned) < 15:
+        return False
+    lower = cleaned.lower()
+    if any(greet in lower for greet in ("hello", "hi", "hey", "good morning", "good afternoon", "good evening")):
+        return False
+    if any(phrase in lower for phrase in ("thank you", "thanks", "yes", "yeah", "no", "nope", "okay", "ok", "sure", "i'm fine", "i am fine")):
+        return False
+    return True
+
+
+OUT_OF_SCOPE_RESPONSE = "I don't have information about it."
+
+
+def _is_out_of_scope_reply(text: str) -> bool:
+    t = (text or "").lower()
+    return ("i don't have information" in t or "i dont have information" in t or "i don't have info" in t or "out of scope" in t)
+
+
+def _is_transfer_offer(text: str) -> bool:
+    t = (text or "").lower()
+    return ("transfer" in t and "human" in t and "agent" in t) or "transfer the call" in t
+
+
+def detect_conversation_ending_intent(query: str) -> bool:
+    """Detect if user wants to end the conversation."""
+    end_conversation_keywords = [
+        "goodbye", "bye", "hang up", "hangup", "disconnect",
+        "that's all", "that's it", "nothing else", "no more questions",
+        "have a good day", "take care",
+        "i'm done", "i'm finished", "okay bye",
+        "see you", "talk to you later", "gotta go", "got to go", "i have to go",
+        "that's everything", "nothing more", "all set"
+    ]
+    
+    query_lower = query.lower().strip()
+    
+    # Check for exact matches or phrases
+    for keyword in end_conversation_keywords:
+        if keyword in query_lower:
+            return True
+    
+    # Check for specific patterns
+    ending_patterns = [
+        r"\b(that's|that is)\s+(all|it|everything)\b",
+        r"\bno\s+more\b",
+        r"\bi'm?\s+(done|finished|good|all set)\b",
+        r"\b(gotta|got to|have to)\s+go\b",
+        r"\bappreciate\s+(it|the help)\b"
+    ]
+    
+    import re
+    for pattern in ending_patterns:
+        if re.search(pattern, query_lower):
+            return True
+    
+    return False

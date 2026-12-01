@@ -1,0 +1,61 @@
+
+
+{
+  "stt": {
+    "provider": "azure",
+    "enabled": true,
+    "language": "en-IN",
+    "label": "Azure Speech-to-Text"
+  },
+  
+  "voices": [
+    {
+      "id": "ring_ai",
+      "label": "Ring AI",
+      "description": "Natural Indian English voice",
+      "tts_provider": "sarvam",
+      "tts_voice": "meera",
+      "tts_model": "bulbul:v1",
+      "language": "en-IN",
+      "sarvam_enabled": true
+    },
+    {
+      "id": "roopa_te",
+      "label": "Roopa (Telugu)",
+      "description": "Telugu voice via Sarvam",
+      "tts_provider": "sarvam",
+      "tts_voice": "roopa",
+      "tts_model": "bulbul:v3",
+      "language": "te-IN",
+      "sarvam_enabled": true
+    },
+    {
+      "id": "amartya_hi",
+      "label": "Amartya (Hindi)",
+      "description": "Hindi voice via Sarvam",
+      "tts_provider": "sarvam",
+      "tts_voice": "amartya",
+      "tts_model": "bulbul:v1",
+      "language": "hi-IN",
+      "sarvam_enabled": true
+    },
+    {
+      "id": "azure_aarti",
+      "label": "Aarti (Azure)",
+      "description": "Azure neural voice — en-IN",
+      "tts_provider": "azure",
+      "tts_voice": "en-IN-AartiNeural",
+      "language": "en-IN",
+      "sarvam_enabled": false
+    },
+    {
+      "id": "azure_prabhat",
+      "label": "Prabhat (Azure)",
+      "description": "Azure neural voice — en-IN male",
+      "tts_provider": "azure",
+      "tts_voice": "en-IN-PrabhatNeural",
+      "language": "en-IN",
+      "sarvam_enabled": false
+    }
+  ]
+}

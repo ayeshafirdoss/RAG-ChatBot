@@ -1,0 +1,214 @@
+def contains_hindi(text: str) -> bool:
+    """
+    Check if the text contains any Hindi characters (Unicode range 0900–097F).
+    """
+    return any('\u0900' <= char <= '\u097F' for char in text)
+
+
+async def tts_worker(connection):
+    """
+    Process messages from the TTS queue and send synthesized audio over the WebSocket
+    using Azure Text-to-Speech. For Hindi text, wrap it in SSML to explicitly specify
+    the language and voice.
+    """
+    azure_cfg = connection.azure_speech_settings or _resolve_azure_speech_settings()
+    speech_key = azure_cfg.get("speech_key")
+    speech_region = azure_cfg.get("speech_region")
+    if not speech_key or not speech_region:
+        connection.logger.error("Azure Speech credentials are not set.")
+        return
+
+    synthesizer = None
+    voice_name = None
+    tts_output_is_mulaw = False
+    tts_output_sample_rate = 8000
+    tts_ratecv_state = None
+
+    def _build_synthesizer():
+        nonlocal synthesizer, voice_name, tts_output_is_mulaw, tts_output_sample_rate, tts_ratecv_state
+        # Create the speech configuration.
+        speech_config = speechsdk.SpeechConfig(subscription=speech_key, region=speech_region)
+
+        default_voice = azure_cfg.get("tts_voice") or "en-IN-PrabhatNeural"
+        voice_name = connection.tts_voice or default_voice
+        speech_config.speech_synthesis_voice_name = voice_name
+
+        # Prefer higher-quality PCM output, then convert to bridge-friendly mulaw.
+        try:
+            output_format = speechsdk.SpeechSynthesisOutputFormat.Raw8Khz16BitMonoPcm
+            tts_output_is_mulaw = False
+            tts_output_sample_rate = 8000
+            tts_ratecv_state = None
+            # tts_output_is_mulaw = False
+            # tts_output_sample_rate = 16000
+            # tts_ratecv_state = None
+        except AttributeError:
+            try:
+                output_format = speechsdk.SpeechSynthesisOutputFormat.Raw8Khz16BitMonoPcm
+                tts_output_is_mulaw = False
+                tts_output_sample_rate = 8000
+                tts_ratecv_state = None
+            except AttributeError:
+                output_format = speechsdk.SpeechSynthesisOutputFormat.Raw8Khz8BitMonoMulaw
+                tts_output_is_mulaw = True
+                tts_output_sample_rate = 8000
+                tts_ratecv_state = None
+        speech_config.set_speech_synthesis_output_format(output_format)
+        connection.logger.info(
+            f"[{connection.uuid}] TTS synthesizer output format configured "
+            f"mulaw={tts_output_is_mulaw} sample_rate={tts_output_sample_rate}Hz"
+        )
+
+        # Create the synthesizer with no audio_config so it returns audio data.
+        synthesizer = speechsdk.SpeechSynthesizer(speech_config=speech_config, audio_config=None)
+
+    while True:
+        message = await connection.tts_queue.get()
+        if message is None:
+            break  # Signal to exit the worker.
+
+        # Build synthesizer lazily (after bot settings are known)
+        if synthesizer is None or (connection.tts_voice and connection.tts_voice != voice_name):
+            _build_synthesizer()
+
+        # Check if streaming is still active before processing
+        if not connection.is_streaming:
+            connection.logger.info(
+                f"[{connection.uuid}] TTS worker: streaming stopped, discarding "
+                f"message={_summarize_text_for_log(message)}"
+            )
+            if connection.debug_logger:
+                connection.debug_logger.info(f"TTS_EVENT: message discarded - streaming stopped")
+            continue
+
+        connection.logger.info(
+            f"[{connection.uuid}] TTS worker received message={_summarize_text_for_log(message)}"
+        )
+        if connection.debug_logger:
+            connection.debug_logger.info(
+                f"TTS_EVENT: message received - {_summarize_text_for_log(message)}"
+            )
+        connection.current_tts_message = message
+        
+        # Log the outgoing message.
+        log_interaction(connection, "assistant", message)
+        connection.last_bot_text = message
+        try:
+            # Send bot text to bridge for transcript logging (adapter listens for event="message")
+            # This ensures the adapter transcript file is populated even for the initial welcome
+            # (which otherwise is audio-only media events).
+            try:
+                response_event = {
+                    "event": "message",
+                    "text": message,
+                    "stream_sid": getattr(connection, "stream_sid", None),
+                }
+                await connection.websocket.send(json.dumps(response_event))
+                if connection.debug_logger:
+                    connection.debug_logger.info(
+                        f"TTS_EVENT: bot text event sent to bridge - {_summarize_text_for_log(message)}"
+                    )
+            except Exception as e:
+                # Don't fail TTS on transcript-event errors
+                connection.logger.error(
+                    f"[{connection.uuid}][tts_worker] ERROR sending bot text event: {e}"
+                )
+
+            # Check if streaming is still active before synthesis
+            if not connection.is_streaming:
+                connection.logger.info(f"[{connection.uuid}] TTS worker: streaming stopped before synthesis, skipping message")
+                if connection.debug_logger:
+                    connection.debug_logger.info(f"TTS_EVENT: synthesis skipped - streaming stopped")
+                continue
+            
+            # Use SSML when we have an explicit language or Hindi content.
+            tts_lang = connection.tts_language or ("hi-IN" if contains_hindi(message) else None)
+            
+            loop = asyncio.get_event_loop()
+            if tts_lang:
+                safe_message = xml_escape(message)
+                ssml = (
+                    f'<speak version="1.0" xml:lang="{tts_lang}">'
+                    f'<voice xml:lang="{tts_lang}" name="{voice_name}">{safe_message}</voice>'
+                    f'</speak>'
+                )
+                connection.logger.debug("Using SSML for TTS: " + ssml)
+                result = await loop.run_in_executor(None, lambda: synthesizer.speak_ssml_async(ssml).get())
+            else:
+                result = await loop.run_in_executor(None, lambda: synthesizer.speak_text_async(message).get())
+
+            connection.logger.debug(f"TTS result reason: {result.reason}")
+            connection.logger.debug(f"TTS error details: {result.error_details if hasattr(result, 'error_details') else 'None'}")
+            
+            if result.reason == speechsdk.ResultReason.SynthesizingAudioCompleted:
+                audio_data = result.audio_data
+                connection.logger.debug(f"[{connection.uuid}][tts_worker] Generated audio length: {len(audio_data)}")
+                if connection.debug_logger:
+                    connection.debug_logger.info(f"TTS_EVENT: audio synthesized - {len(audio_data)} bytes")
+                
+                # Check if streaming is still active before sending audio
+                if connection.is_streaming:
+                    connection.tts_playing = True
+                    connection.last_bot_tts_ts = time.monotonic()
+                    next_chunk_deadline = connection.last_bot_tts_ts
+                    offset = 0
+                    total = len(audio_data)
+                    if tts_output_is_mulaw:
+                        chunk_size = int(tts_output_sample_rate * CHUNK_MS / 1000)
+                    else:
+                        chunk_size = int(tts_output_sample_rate * 2 * CHUNK_MS / 1000)
+                    while offset < total:
+                        if not connection.is_streaming:
+                            connection.logger.info(f"[{connection.uuid}][tts_worker] Streaming stopped mid-audio")
+                            break
+                        if not connection.tts_playing:
+                            connection.logger.info(f"[{connection.uuid}][tts_worker] TTS interrupted natively, stopping iteration")
+                            break
+                        chunk = audio_data[offset: offset + chunk_size]
+                        if not chunk:
+                            break
+                        payload = pcm16_to_ulaw(chunk)
+                        audio_b64 = base64.b64encode(payload).decode('utf-8')
+                        media_event = {
+                            "event": "media",
+                            "streamSid": getattr(connection, "stream_sid", None),
+                            "media": {
+                                "payload": audio_b64,
+                                "chunk": connection.audio_chunk_counter
+                            }
+                        }
+                        connection.audio_chunk_counter += 1
+                        await connection.websocket.send(json.dumps(media_event))
+                        offset += chunk_size
+                        next_chunk_deadline += CHUNK_MS / 1000
+                        sleep_for = next_chunk_deadline - time.monotonic()
+                        if sleep_for > 0:
+                            await asyncio.sleep(sleep_for)
+
+                    # Check if hangup is pending after TTS completion
+                    if connection.pending_hangup:
+                        connection.logger.info(f"[{connection.uuid}][tts_worker] TTS completed, performing graceful hangup")
+                        if connection.debug_logger:
+                            connection.debug_logger.info(f"TTS_EVENT: TTS completed - performing hangup")
+                        
+                        # Schedule hangup after a brief delay to ensure audio is played
+                        await asyncio.sleep(1)  # Small delay to ensure audio reaches the bridge
+                        await graceful_hangup(connection)
+                        return  # Exit TTS worker after hangup
+                    connection.tts_playing = False
+                    connection.current_tts_message = ""
+                        
+                else:
+                    connection.logger.info(f"[{connection.uuid}][tts_worker] Streaming stopped, discarding audio chunk")
+                    if connection.debug_logger:
+                        connection.debug_logger.info(f"TTS_EVENT: audio discarded - streaming stopped")
+                    connection.tts_playing = False
+                    connection.current_tts_message = ""
+                
+            else:
+                error_msg = getattr(result, 'error_details', 'Unknown error') if hasattr(result, 'error_details') else f"Reason: {result.reason}"
+                connection.logger.error(f"[{connection.uuid}][tts_worker] Error synthesizing speech: {error_msg}")
+        except Exception as e:
+            connection.logger.error(f"[{connection.uuid}][tts_worker] Exception: {e}")
+            connection.tts_playing = False
+            connection.current_tts_message = ""

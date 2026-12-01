@@ -1,0 +1,13 @@
+[Unit]
+Description=Nightly LiveKit log retention cleanup (~01:00, keep 30 days)
+
+[Timer]
+# Run once per night around 1:00 AM local time.
+OnCalendar=*-*-* 01:00:00
+# If the machine was off at 01:00, run soon after boot.
+Persistent=true
+RandomizedDelaySec=5m
+Unit=livekit-logs-retention.service
+
+[Install]
+WantedBy=timers.target

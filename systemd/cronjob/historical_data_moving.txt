@@ -1,0 +1,1 @@
+55 23 * * * /var/www/html/livekit/venv/bin/python3 /var/www/html/livekit/scripts/archive_call_details_daily.py >> /var/www/html/livekit/logs/call_details_archive_cron.log 2>&1

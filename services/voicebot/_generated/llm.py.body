@@ -1,0 +1,312 @@
+def _get_groq_client(connection) -> AsyncGroq:
+    groq_api_key = connection.groq_api_key or _resolve_groq_api_key()
+    if not groq_api_key:
+        raise ValueError("GROQ_API_KEY not found")
+
+    cached_client = getattr(connection, "_groq_client", None)
+    cached_key = getattr(connection, "_groq_client_api_key", None)
+    if cached_client is None or cached_key != groq_api_key:
+        connection._groq_client = AsyncGroq(api_key=groq_api_key)
+        connection._groq_client_api_key = groq_api_key
+    return connection._groq_client
+
+
+def _build_conversation_history(query: str, connection) -> list:
+    strict_policy = (
+        "STRICT POLICY:\n"
+        "- Use ONLY the provided system prompt as knowledge.\n"
+        "- If the user asks anything outside that scope or you don't have info, respond exactly:\n"
+        f"  \"{OUT_OF_SCOPE_RESPONSE}\"\n"
+        "- If the user says yes/yeah/please, respond briefly that you will transfer.\n"
+        "- Keep responses polite and concise.\n"
+        "- The caller transcript may contain speech-to-text mistakes.\n"
+        "- Before answering, infer the most likely intended meaning from the bot scope, recent conversation, and knowledge-base context.\n"
+        "- Silently correct obvious ASR mistakes in your reasoning, but do not mention transcription errors unless the request is truly ambiguous.\n"
+        "- If the transcript is ambiguous after using the bot scope and KB context, ask one short clarifying question."
+    )
+    runtime_prompt = get_voice_call_runtime_prompt()
+    system_content = (connection.system_prompt or get_voicebot_system_prompt(connection.client_id))
+    system_content = f"{strict_policy}\n\n{runtime_prompt}\n\n{system_content}"
+
+    # Add ticket information if available
+    if connection.customer_identified and connection.ticket_count is not None:
+        ticket_info = (
+            f"\n\nCUSTOMER TICKET INFORMATION:\n"
+            f"- Customer identified: {connection.customer_name}\n"
+            f"- Current ticket count: {connection.ticket_count}\n"
+        )
+        if connection.ticket_count == 0:
+            ticket_info += (
+                "- The caller has no existing tickets. Assist briefly if needed. "
+                "A ticket with the full call transcription will be created automatically when the call ends."
+            )
+        else:
+            ticket_info += (
+                "- The caller already has open tickets. Do not create a new ticket."
+            )
+        system_content += ticket_info
+
+    conversation_history = [{"role": "system", "content": system_content}]
+
+    rag_context = ""
+    if connection.bot_id:
+        try:
+            rag_service = get_rag_service()
+            rag_context = rag_service.retrieve_context(str(connection.bot_id), query)
+        except Exception as e:
+            connection.logger.warning(
+                f"[{connection.uuid}] Failed to retrieve RAG context for bot_id={connection.bot_id}: {e}"
+            )
+            rag_context = ""
+
+    if rag_context:
+        conversation_history.append({
+            "role": "system",
+            "content": f"Knowledge Base Context:\n{rag_context}\n\nUse this context to answer the user's question. If not relevant, ignore it."
+        })
+        ctx_len = len(rag_context)
+        connection.logger.info(f"[{connection.uuid}] RAG context attached ({ctx_len} chars) for bot_id={connection.bot_id}")
+        if connection.debug_logger:
+            connection.debug_logger.info(f"RAG_CONTEXT: attached {ctx_len} chars for bot_id={connection.bot_id}")
+    else:
+        connection.logger.info(f"[{connection.uuid}] No RAG context found for bot_id={connection.bot_id}")
+        if connection.debug_logger:
+            connection.debug_logger.info(f"RAG_CONTEXT: none for bot_id={connection.bot_id}")
+
+    for msg in connection.message_log[-4:]:
+        conversation_history.append({
+            "role": msg["role"],
+            "content": msg["content"]
+        })
+
+    conversation_history.append({
+        "role": "user",
+        "content": f"Raw caller transcript (may include STT mistakes): {query}"
+    })
+    return conversation_history
+
+
+def _extract_tts_ready_chunks(text: str, final: bool = False, min_words_for_stream: int = 8) -> Tuple[list, str]:
+    chunks = []
+    buffer = re.sub(r"\s+", " ", text or "").lstrip()
+    min_words_for_stream = max(3, int(min_words_for_stream or 8))
+
+    while True:
+        split_at = None
+        punctuation_match = re.search(r"[,:;.!?](?=\s|$)", buffer)
+        punctuation_split = punctuation_match.end() if punctuation_match else None
+
+        word_matches = list(re.finditer(r"\S+", buffer))
+        word_split = word_matches[min_words_for_stream - 1].end() if len(word_matches) >= min_words_for_stream else None
+
+        if punctuation_split is not None and (word_split is None or punctuation_split <= word_split):
+            split_at = punctuation_split
+        elif word_split is not None:
+            split_at = word_split
+        elif final and buffer.strip():
+            split_at = len(buffer)
+        else:
+            break
+
+        chunk = buffer[:split_at].strip()
+        buffer = buffer[split_at:].lstrip()
+        if chunk and len(_tokenize(chunk)) >= 2:
+            chunks.append(chunk)
+
+    return chunks, buffer
+
+
+async def groq_ai_response(
+    query: str,
+    connection,
+    stream_to_tts: bool = False,
+    generation_id: Optional[int] = None,
+) -> dict:
+    """Call Groq AI for conversation handling."""
+    query_summary = _summarize_text_for_log(query)
+    connection.logger.info(f"[{connection.uuid}] groq_ai_response called with query={query_summary}")
+    
+    default_response = {
+        "query": query,
+        "predicted_intent": "general",
+        "intent_explanation": "AI response generated.",
+        "action_response": "Sorry, I'm having trouble right now. Could you please repeat that?",
+        "callstatus": "continue",
+        "status": "Success"
+    }
+    
+    connection.logger.debug(f"[{connection.uuid}] Groq AI called")
+
+    try:
+        if not (connection.groq_api_key or _resolve_groq_api_key()):
+            connection.logger.error(f"[{connection.uuid}] GROQ_API_KEY not found!")
+            default_response["status"] = "ConfigError"
+            return default_response
+
+        if generation_id is not None and not _response_generation_is_current(connection, generation_id):
+            return {
+                **default_response,
+                "status": "Superseded",
+                "action_response": "",
+                "streamed_chunks": 0,
+            }
+
+        groq_client = _get_groq_client(connection)
+        connection.logger.debug(f"[{connection.uuid}] Groq client ready")
+
+        conversation_history = _build_conversation_history(query, connection)
+        
+        connection.logger.debug(f"[{connection.uuid}] Calling Groq AI with {len(conversation_history)} messages")
+
+        llm_model = "llama-3.1-8b-instant"
+        temperature = max(0.0, min(float(connection.llm_temperature), 1.0))
+        max_completion_tokens = max(48, min(int(connection.llm_max_completion_tokens), 512))
+        connection.llm_model = llm_model
+
+        stream = await groq_client.chat.completions.create(
+            model=llm_model,
+            messages=conversation_history,
+            temperature=temperature,
+            max_completion_tokens=max_completion_tokens,
+            top_p=1,
+            stream=True,
+            stop=None
+        )
+
+        connection.logger.info(f"[{connection.uuid}] Groq stream opened generation={generation_id}")
+        ai_response_parts = []
+        tts_buffer = ""
+        async_chunks_sent = 0
+        async for chunk in stream:
+            if generation_id is not None and not _response_generation_is_current(connection, generation_id):
+                connection.logger.info(
+                    f"[{connection.uuid}] Groq stream superseded generation={generation_id} "
+                    f"reason={connection.active_response_reason}"
+                )
+                break
+            if not connection.conversation_active or connection.pending_hangup:
+                connection.logger.info(f"[{connection.uuid}] Groq stream stopping because conversation is ending")
+                break
+            delta = ""
+            try:
+                delta = chunk.choices[0].delta.content or ""
+            except Exception:
+                delta = ""
+            if not delta:
+                continue
+
+            ai_response_parts.append(delta)
+            if connection.debug_logger:
+                connection.debug_logger.info(
+                    f"LLM_EVENT: delta={_summarize_text_for_log(delta)} generation={generation_id}"
+                )
+
+            if stream_to_tts:
+                tts_buffer += delta
+                ready_chunks, tts_buffer = _extract_tts_ready_chunks(
+                    tts_buffer,
+                    final=False,
+                    min_words_for_stream=connection.tts_stream_min_words,
+                )
+                for ready_chunk in ready_chunks:
+                    if generation_id is not None and not _response_generation_is_current(connection, generation_id):
+                        break
+                    reply_chunk = remove_special_characters(ready_chunk)
+                    if not reply_chunk:
+                        continue
+                    connection.is_streaming = True
+                    await connection.tts_queue.put(reply_chunk)
+                    async_chunks_sent += 1
+                    connection.metrics["tts_chunks_streamed"] += 1
+                    connection.logger.info(
+                        f"[{connection.uuid}] Streamed chunk queued to TTS "
+                        f"generation={generation_id} chunk={async_chunks_sent} "
+                        f"text={_summarize_text_for_log(reply_chunk)}"
+                    )
+                    if connection.debug_logger:
+                        connection.debug_logger.info(
+                            f"LLM_EVENT: streamed chunk queued generation={generation_id} "
+                            f"text={_summarize_text_for_log(reply_chunk)}"
+                        )
+
+        ai_response = "".join(ai_response_parts).strip()
+
+        if stream_to_tts and _response_generation_is_current(connection, generation_id):
+            ready_chunks, _ = _extract_tts_ready_chunks(
+                tts_buffer,
+                final=True,
+                min_words_for_stream=connection.tts_stream_min_words,
+            )
+            for ready_chunk in ready_chunks:
+                if generation_id is not None and not _response_generation_is_current(connection, generation_id):
+                    break
+                reply_chunk = remove_special_characters(ready_chunk)
+                if not reply_chunk:
+                    continue
+                connection.is_streaming = True
+                await connection.tts_queue.put(reply_chunk)
+                async_chunks_sent += 1
+                connection.metrics["tts_chunks_streamed"] += 1
+                connection.logger.info(
+                    f"[{connection.uuid}] Final streamed chunk queued to TTS "
+                    f"generation={generation_id} chunk={async_chunks_sent} "
+                    f"text={_summarize_text_for_log(reply_chunk)}"
+                )
+                if connection.debug_logger:
+                    connection.debug_logger.info(
+                        f"LLM_EVENT: final streamed chunk queued generation={generation_id} "
+                        f"text={_summarize_text_for_log(reply_chunk)}"
+                    )
+
+        if generation_id is not None and not _response_generation_is_current(connection, generation_id):
+            return {
+                **default_response,
+                "status": "Superseded",
+                "action_response": "",
+                "streamed_chunks": async_chunks_sent,
+            }
+
+        connection.logger.info(
+            f"[{connection.uuid}] Groq stream completed generation={generation_id} "
+            f"response={_summarize_text_for_log(ai_response)}"
+        )
+        
+        # Enhanced conversation ending detection
+        callstatus = "continue"
+        
+        # Check user query for ending intent using dedicated function
+        if detect_conversation_ending_intent(query):
+            callstatus = "endconversation"
+            connection.logger.info(f"[{connection.uuid}] Conversation ending detected from user query")
+        
+        # Also check AI response for ending patterns
+        ai_response_lower = ai_response.lower()
+        ending_ai_patterns = ["goodbye", "bye", "thank you for calling", "have a great day", "take care", "see you later"]
+        if any(pattern in ai_response_lower for pattern in ending_ai_patterns):
+            callstatus = "endconversation"
+            connection.logger.info(f"[{connection.uuid}] Conversation ending detected from AI response")
+        
+        result = {
+            "query": query,
+            "predicted_intent": "ai_response",
+            "intent_explanation": "Groq AI generated response",
+            "action_response": ai_response,
+            "callstatus": callstatus,
+            "status": "Success"
+        }
+        if stream_to_tts:
+            result["streamed_chunks"] = async_chunks_sent
+        connection.metrics["llm_turns"] += 1
+        connection.logger.info(
+            f"[{connection.uuid}] groq_ai_response returning "
+            f"status={result['status']} callstatus={callstatus} streamed_chunks={async_chunks_sent}"
+        )
+        return result
+
+    except asyncio.CancelledError:
+        connection.logger.info(f"[{connection.uuid}] Groq AI request cancelled generation={generation_id}")
+        raise
+    except Exception as e:
+        connection.logger.error(f"[{connection.uuid}] Groq AI error: {e}")
+        default_response["status"] = "ProviderError"
+        return default_response

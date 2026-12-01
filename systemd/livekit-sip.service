@@ -1,0 +1,16 @@
+[Unit]
+Description=LiveKit SIP Server
+After=network.target redis.service livekit-server.service
+Requires=livekit-server.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/livekit
+ExecStart=/opt/livekit/livekit-sip --config /var/www/html/livekit/config/livekit-sip.yaml
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+

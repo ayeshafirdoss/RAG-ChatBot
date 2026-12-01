@@ -1,0 +1,349 @@
+async def handle_websocket_connection(websocket):
+    """Handle WebSocket connection from telephony bridge."""
+    connection = None
+    tts_task = None
+    
+    try:
+        connection = WebSocketConnection(websocket)
+        connection.logger.info("Telephony bridge connected")
+        
+        # Initialize conversation as active immediately
+        connection.conversation_active = True
+        connection.logger.info(f"[{connection.uuid}] Conversation initialized as active")
+        
+        runtime_errors = _runtime_config_errors()
+        azure_cfg = connection.azure_speech_settings
+        connection.logger.info(
+            f"[{connection.uuid}] Runtime config validated "
+            f"azure_key={'set' if azure_cfg.get('speech_key') else 'missing'} "
+            f"azure_region={azure_cfg.get('speech_region') or 'missing'} "
+            f"groq_key={'set' if connection.groq_api_key else 'missing'}"
+        )
+        if runtime_errors:
+            connection.logger.error(
+                f"[{connection.uuid}] Missing runtime configuration: {', '.join(runtime_errors)}"
+            )
+            await websocket.close()
+            return
+        
+        # Start the TTS worker.
+        tts_task = asyncio.create_task(tts_worker(connection))
+        loop = asyncio.get_event_loop()
+        
+        # Defer welcome until we receive the "start" event from adapter.
+        
+        async for message in websocket:
+            try:
+                data = json.loads(message)
+                event_type = data.get('event')
+                
+                if event_type == 'connected':
+                    connection.logger.info("Received connected event from bridge")
+                    if connection.debug_logger:
+                        connection.debug_logger.info(f"BRIDGE_EVENT: connected")
+                    
+                elif event_type == 'start':
+                    start_data = data.get('start', {})
+                    connection.logger.info(
+                        f"Call started with start_keys={sorted(start_data.keys())}"
+                    )
+                    if connection.debug_logger:
+                        connection.debug_logger.info(
+                            f"BRIDGE_EVENT: start - keys={sorted(start_data.keys())}"
+                        )
+                    
+                    # Extract call details
+                    connection.call_uuid = start_data.get('call_sid') or start_data.get('callSid')
+                    connection.client_id = start_data.get('account_sid') or start_data.get('accountSid') or 'default'
+                    connection.stream_sid = data.get('stream_sid') or data.get('streamSid')
+                    media_fmt = start_data.get('mediaFormat') or start_data.get('media_format') or {}
+                    connection.input_encoding = _normalize_audio_encoding(str(media_fmt.get('encoding', 'mulaw')))
+                    connection.input_sample_rate = _extract_media_sample_rate(media_fmt)
+                    connection.caller_mobile = (
+                        _extract_caller_mobile(start_data)
+                        or _extract_caller_mobile(start_data.get('custom_parameters') or start_data.get('customParameters') or {})
+                    )
+                    if connection.caller_mobile:
+                        connection.logger.info(f"[{connection.uuid}] Caller mobile detected: {connection.caller_mobile}")
+                    else:
+                        connection.logger.info(f"[{connection.uuid}] Caller mobile not found in start data")
+
+                    ticketing_action = await _initialize_ticketing_on_call_start(connection)
+                    if ticketing_action:
+                        connection.logger.info(
+                            f"[{connection.uuid}] Ticketing action on start: {ticketing_action}"
+                        )
+                    connection.logger.info(
+                        f"[{connection.uuid}] Bridge media format encoding={connection.input_encoding} "
+                        f"sample_rate={connection.input_sample_rate}Hz"
+                    )
+
+                    # Resolve bot prompt once per call (avoid DB hits on every LLM request)
+                    custom_params = start_data.get('custom_parameters') or start_data.get('customParameters') or {}
+                    connection.logger.info(
+                        f"[{connection.uuid}] custom_parameters received keys={sorted(custom_params.keys())}"
+                    )
+                    bot_id = custom_params.get('bot_id') or custom_params.get('botId')
+                    if bot_id:
+                        connection.bot_id = bot_id
+                        resolved_prompt, bot_voice_settings, bot_models = resolve_bot_config(bot_id)
+                        if resolved_prompt:
+                            connection.system_prompt = resolved_prompt
+                            connection.logger.info(f"[{connection.uuid}] Loaded system prompt for bot_id={bot_id}")
+                        else:
+                            connection.logger.info(f"[{connection.uuid}] No system prompt found for bot_id={bot_id}")
+
+                        # Apply bot voice settings (if provided)
+                        connection.voice_settings = bot_voice_settings or {}
+                        connection.stt_phrase_hints = _extract_stt_phrase_hints(connection.system_prompt, connection.client_id)
+                        extra_phrase_hints = (
+                            connection.voice_settings.get("stt_phrase_hints")
+                            or connection.voice_settings.get("sttPhraseHints")
+                            or []
+                        )
+                        if isinstance(extra_phrase_hints, list):
+                            for phrase in extra_phrase_hints:
+                                phrase_text = " ".join(str(phrase or "").strip().split())
+                                if phrase_text and phrase_text not in connection.stt_phrase_hints:
+                                    connection.stt_phrase_hints.append(phrase_text)
+                        source = bot_voice_settings or bot_models or {}
+                        if source:
+                            connection.tts_voice = source.get("voice") or source.get("tts")
+                            connection.tts_language = source.get("language") or connection.tts_language
+                            connection.stt_language = source.get("language") or connection.stt_language
+                        if bot_models:
+                            connection.llm_model = "llama-3.1-8b-instant"
+                            try:
+                                temp_val = _get_model_setting(bot_models, "temperature", "llm_temperature")
+                                if temp_val is not None:
+                                    connection.llm_temperature = float(temp_val)
+                            except Exception:
+                                pass
+                            try:
+                                max_tokens_val = _get_model_setting(
+                                    bot_models,
+                                    "max_completion_tokens",
+                                    "max_tokens",
+                                    "completion_tokens",
+                                    default=None,
+                                )
+                                if max_tokens_val is not None:
+                                    connection.llm_max_completion_tokens = int(max_tokens_val)
+                            except Exception:
+                                pass
+
+                        # Voice settings: greeting + response delay
+                        if connection.voice_settings:
+                            greeting = (
+                                connection.voice_settings.get("greeting_message")
+                                or connection.voice_settings.get("greetingMessage")
+                            )
+                            if greeting:
+                                connection.voice_settings["resolved_greeting"] = greeting
+                            try:
+                                delay_val = connection.voice_settings.get("response_delay_seconds")
+                                if delay_val is None:
+                                    delay_val = connection.voice_settings.get("responseDelaySeconds")
+                                if delay_val is not None:
+                                    connection.response_delay_s = float(delay_val)
+                            except Exception:
+                                connection.response_delay_s = 0.0
+                            try:
+                                silence_val = connection.voice_settings.get("silence_timeout_seconds")
+                                if silence_val is None:
+                                    silence_val = connection.voice_settings.get("silenceTimeoutSeconds")
+                                if silence_val is not None:
+                                    connection.silence_timeout_s = float(silence_val)
+                            except Exception:
+                                connection.silence_timeout_s = None
+                            sens = connection.voice_settings.get("interrupt_sensitivity") or connection.voice_settings.get("interruptSensitivity")
+                            if sens:
+                                connection.interrupt_sensitivity = str(sens).lower()
+                            try:
+                                partial_enabled = _get_model_setting(
+                                    connection.voice_settings,
+                                    "enable_partial_llm",
+                                    "enablePartialLlm",
+                                    "partial_barge_in",
+                                    "partialBargeIn",
+                                    default=None,
+                                )
+                                if partial_enabled is not None:
+                                    connection.enable_partial_llm = str(partial_enabled).strip().lower() in {"1", "true", "yes", "y"}
+                            except Exception:
+                                pass
+                            try:
+                                partial_words = _get_model_setting(
+                                    connection.voice_settings,
+                                    "partial_min_words",
+                                    "partialMinWords",
+                                    default=None,
+                                )
+                                if partial_words is not None:
+                                    connection.partial_min_words = max(3, int(partial_words))
+                            except Exception:
+                                pass
+                            try:
+                                partial_delay = _get_model_setting(
+                                    connection.voice_settings,
+                                    "partial_dispatch_delay_ms",
+                                    "partialDispatchDelayMs",
+                                    "partial_dispatch_delay_seconds",
+                                    "partialDispatchDelaySeconds",
+                                    default=None,
+                                )
+                                if partial_delay is not None:
+                                    partial_delay = float(partial_delay)
+                                    if partial_delay > 5:
+                                        partial_delay = partial_delay / 1000.0
+                                    connection.partial_dispatch_delay_s = max(0.15, min(partial_delay, 1.5))
+                            except Exception:
+                                pass
+                            try:
+                                tts_stream_words = _get_model_setting(
+                                    connection.voice_settings,
+                                    "tts_stream_min_words",
+                                    "ttsStreamMinWords",
+                                    "stream_min_words",
+                                    "streamMinWords",
+                                    default=None,
+                                )
+                                if tts_stream_words is not None:
+                                    connection.tts_stream_min_words = max(3, int(tts_stream_words))
+                            except Exception:
+                                pass
+                    else:
+                        print(f"[{connection.uuid}] bot_id not provided in custom_parameters")
+                        connection.logger.info(f"[{connection.uuid}] bot_id not provided in custom_parameters")
+                    
+                    # Initialize logging
+                    create_log(connection)
+                    create_json_log(connection)
+                    create_debug_log(connection)
+                    
+                    print(f"[{connection.uuid}] Call details extracted: {connection.call_uuid}, {connection.client_id}")
+                    connection.logger.info(f"[{connection.uuid}] Call details extracted: {connection.call_uuid}, {connection.client_id}")
+                    if connection.debug_logger:
+                        connection.debug_logger.info(f"CALL_SETUP: call_uuid={connection.call_uuid}, client_id={connection.client_id}")
+
+                    # Start speech recognition worker after we have bot settings and media format.
+                    if not connection.stt_started:
+                        print(f"[{connection.uuid}] Starting speech recognition worker...")
+                        connection.logger.info(f"[{connection.uuid}] Starting speech recognition worker...")
+                        loop.run_in_executor(None, speech_recognition_worker, connection.speech_audio_queue, connection, loop)
+                        connection.stt_started = True
+
+                    # Send welcome or ticketing exit message after call start
+                    if not connection.welcome_sent:
+                        if connection.ticketing_exit_message:
+                            welcome_message = connection.ticketing_exit_message
+                            connection.welcome_sent = True
+                            await _speak_and_end_call(connection, welcome_message)
+                            print(
+                                f"[{connection.uuid}] Existing-ticket message sent after start: {welcome_message}"
+                            )
+                            connection.logger.info(
+                                f"[{connection.uuid}] Existing-ticket message sent after start: {welcome_message}"
+                            )
+                        else:
+                            welcome_message = (
+                                connection.voice_settings.get("resolved_greeting")
+                                or get_welcome_message(connection.client_id)
+                            )
+                            connection.is_streaming = True
+                            connection.welcome_sent = True
+                            await connection.tts_queue.put(welcome_message)
+                            print(f"[{connection.uuid}] Welcome message sent after start: {welcome_message}")
+                            connection.logger.info(
+                                f"[{connection.uuid}] Welcome message sent after start: {welcome_message}"
+                            )
+                        if connection.debug_logger:
+                            connection.debug_logger.info(
+                                f"TTS_EVENT: welcome message queued - '{welcome_message}'"
+                            )
+                    
+                elif event_type == 'media':
+                    # Handle incoming audio from bridge
+                    media_data = data.get('media', {})
+                    audio_b64 = media_data.get('payload')
+                    
+                    if audio_b64:
+                        try:
+                            # Decode base64 audio data
+                            audio_data = base64.b64decode(audio_b64)
+                            if connection.input_encoding == "mulaw":
+                                audio_data = ulaw_to_pcm16(audio_data)
+                            if _pcm_has_speech(audio_data):
+                                connection.last_user_audio_ts = time.monotonic()
+                                if connection.user_currently_speaking or connection.awaiting_stt_result:
+                                    _schedule_silence_resume(connection)
+                            # Add to speech recognition queue (PCM16)
+                            connection.speech_audio_queue.put(audio_data)
+                        except Exception as e:
+                            connection.logger.error(f"Error processing audio chunk: {e}")
+                            print(f"[{connection.uuid}] Error processing audio chunk: {e}")
+                            if connection.debug_logger:
+                                connection.debug_logger.info(f"BRIDGE_EVENT: media - ERROR processing audio chunk: {e}")
+                    
+                elif event_type == 'dtmf':
+                    # Handle DTMF events
+                    dtmf_data = data.get('dtmf', {})
+                    digit = dtmf_data.get('digit')
+                    connection.logger.info(f"DTMF received: {digit}")
+                    if connection.debug_logger:
+                        connection.debug_logger.info(f"BRIDGE_EVENT: dtmf - digit={digit}")
+                    
+                elif event_type == 'clear':
+                    if time.monotonic() < connection.ignore_bridge_clear_until_ts:
+                        connection.logger.info(f"[{connection.uuid}] Ignoring echoed clear event from bridge")
+                        if connection.debug_logger:
+                            connection.debug_logger.info(f"BRIDGE_EVENT: clear ignored - echoed clear")
+                        continue
+                    # Handle clear event - stop current TTS streaming
+                    connection.logger.info(f"[{connection.uuid}] Clear event received - stopping TTS streaming")
+                    print(f"[{connection.uuid}] Clear event received - stopping TTS streaming")
+                    if connection.debug_logger:
+                        connection.debug_logger.info(f"BRIDGE_EVENT: clear - stopping TTS streaming")
+                    connection.is_streaming = False
+                    connection.tts_playing = False
+                    # Clear any pending TTS messages
+                    while not connection.tts_queue.empty():
+                        try:
+                            connection.tts_queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
+                    
+                elif event_type == 'stop':
+                    # Handle call end
+                    stop_data = data.get('stop', {})
+                    reason = stop_data.get('reason', 'unknown')
+                    connection.logger.info(f"Call ended: {reason}")
+                    if connection.debug_logger:
+                        connection.debug_logger.info(f"BRIDGE_EVENT: stop - reason={reason}")
+                        connection.debug_logger.info(f"=== CALL DEBUG LOG ENDED ===")
+                    break
+                    
+            except json.JSONDecodeError:
+                connection.logger.warning(f"Invalid JSON received: {message}")
+            except Exception as e:
+                connection.logger.error(f"Error processing message: {e}")
+                
+    except websockets.exceptions.ConnectionClosed:
+        if connection:
+            connection.logger.info("WebSocket connection closed")
+    except Exception as e:
+        if connection:
+            connection.logger.error(f"Error in WebSocket connection: {e}")
+        print(f"Connection error: {e}")
+    finally:
+        # Signal termination to background workers.
+        if connection and tts_task:
+            await connection.tts_queue.put(None)
+            connection.speech_audio_queue.put(None)
+            await tts_task
+            # Write cost/token summary into the transcription JSON (if any)
+            finalize_transcription_log(getattr(connection, "log_file", None))
+            connection.logger.info(
+                f"Telephony bridge disconnected. Estimated cost=${connection.estimated_cost:.2f} "
+                f"metrics={connection.metrics}"
+            )

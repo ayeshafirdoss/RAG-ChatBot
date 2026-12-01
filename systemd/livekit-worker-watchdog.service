@@ -1,0 +1,14 @@
+[Unit]
+Description=LiveKit Worker Watchdog (refiller control + stale call reconcile)
+After=network.target livekit-api.service
+Requires=livekit-api.service
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/var/www/html/livekit
+Environment=PYTHONPATH=/var/www/html/livekit
+ExecStart=/var/www/html/livekit/venv-user/bin/python -m services.worker_watchdog
+
+[Install]
+WantedBy=multi-user.target

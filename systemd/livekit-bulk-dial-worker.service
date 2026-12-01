@@ -1,0 +1,24 @@
+[Unit]
+Description=LiveKit Bulk-Connect Dial Worker (Redis bulk:dial:queue)
+After=network.target redis.service livekit-api.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sruthi
+Group=sruthi
+WorkingDirectory=/var/www/html/livekit
+EnvironmentFile=-/var/www/html/livekit/config/env_data.env
+Environment=PYTHONUNBUFFERED=1
+Environment=LOG_LEVEL=INFO
+# Max parallel SIP/G.711 dials from this worker
+Environment=BULK_DIAL_WORKER_CONCURRENCY=20
+Environment=BULK_DIAL_QUEUE_KEY=bulk:dial:queue
+Environment=BULK_DIAL_PROCESSING_KEY=bulk:dial:processing
+Environment=BULK_DIAL_QUEUE_MAX=5000
+ExecStart=/var/www/html/livekit/venv/bin/python -m services.bulk_dial_worker_service
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

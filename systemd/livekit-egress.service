@@ -1,0 +1,32 @@
+[Unit]
+Description=LiveKit Egress (Recording Service)
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+Type=simple
+User=root
+Restart=always
+RestartSec=5
+TimeoutStartSec=300
+
+Environment="EGRESS_CONFIG=/etc/livekit-egress.yaml"
+Environment="EGRESS_OUTPUT_DIR=/var/www/html/livekit/recordings"
+Environment="EGRESS_IMAGE=livekit/egress:v1.12.0"
+
+ExecStartPre=/bin/mkdir -p ${EGRESS_OUTPUT_DIR}
+ExecStartPre=/bin/chmod 0777 ${EGRESS_OUTPUT_DIR}
+ExecStartPre=-/usr/bin/docker rm -f livekit-egress
+ExecStart=/usr/bin/docker run --rm --name livekit-egress \
+  --network host \
+  --cap-add SYS_ADMIN \
+  --shm-size 1g \
+  -e EGRESS_CONFIG_FILE=/out/config.yaml \
+  -v ${EGRESS_CONFIG}:/out/config.yaml:ro \
+  -v ${EGRESS_OUTPUT_DIR}:${EGRESS_OUTPUT_DIR} \
+  ${EGRESS_IMAGE}
+ExecStop=/usr/bin/docker stop -t 10 livekit-egress
+ExecStopPost=-/usr/bin/docker rm -f livekit-egress
+
+[Install]
+WantedBy=multi-user.target

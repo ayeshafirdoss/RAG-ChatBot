@@ -1,0 +1,15 @@
+HTTP/1.1 200 OK
+Server: nginx/1.24.0 (Ubuntu)
+Date: Tue, 27 Oct 2026 17:59:54 GMT
+Content-Type: audio/pcm
+Transfer-Encoding: chunked
+Connection: keep-alive
+X-Sample-Rate: 24000
+X-Channels: 1
+X-Encoding: pcm_s16le
+X-Request-Id: h-8d468c15646d4ddc
+Cache-Control: no-store
+X-Megavox-Language: en
+X-Megavox-Voice: Siddhant
+X-Megavox-Normalized: 1
+

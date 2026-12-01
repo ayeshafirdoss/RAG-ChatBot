@@ -1,0 +1,22 @@
+[Unit]
+Description=LiveKit Incoming Voicebot (port 8765)
+After=network-online.target livekit-server.service livekit-sip.service
+Wants=network-online.target livekit-server.service livekit-sip.service
+Requires=livekit-server.service
+
+[Service]
+Type=simple
+User=dtel
+Group=dtel
+WorkingDirectory=/var/www/html/livekit/Incoming
+Environment="PATH=/var/www/html/livekit/venv/bin:/usr/bin:/usr/local/bin"
+Environment="PORT=8765"
+# Inbound standalone bot on 8765 — do NOT use run_voicebot here (that is livekit-botservice on 9180).
+ExecStart=/var/www/html/livekit/venv/bin/python3 /var/www/html/livekit/Incoming/voicebot.py
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=Run LiveKit Worker Watchdog every 5 seconds
+
+[Timer]
+OnBootSec=10s
+OnUnitActiveSec=5s
+AccuracySec=1s
+Unit=livekit-worker-watchdog.service
+
+[Install]
+WantedBy=timers.target
+
+

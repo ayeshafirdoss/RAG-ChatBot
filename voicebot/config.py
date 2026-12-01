@@ -1,0 +1,21 @@
+
+import os
+
+# API credentials loaded from environment
+GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+AZURE_SPEECH_KEY = os.getenv("AZURE_SPEECH_KEY")
+AZURE_REGION = os.getenv("AZURE_REGION", "centralindia")
+
+# Telephony
+FRAME_DURATION_MS = 20
+SAMPLE_RATE_IN = 8000
+SAMPLE_RATE_OUT = 8000
+
+BYTES_PER_SAMPLE = 2
+
+# Derived
+FRAME_SIZE_8K = 320
+FRAME_SIZE_16K = 640
+
+VAD_SILENCE_MS = 700
+INTENT_THRESHOLD = 85

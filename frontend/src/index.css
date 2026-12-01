@@ -1,0 +1,215 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+@import "tailwindcss";
+
+:root {
+  --app-font-xs: 0.6875rem;   /* 11px */
+  --app-font-sm: 0.8125rem;   /* 13px */
+  --app-font-base: 0.875rem;  /* 14px */
+  --app-font-md: 0.9375rem;   /* 15px */
+  --app-font-lg: 1rem;        /* 16px */
+  --app-font-xl: 1.125rem;    /* 18px */
+  --app-header-h: 3.5rem;     /* 56px */
+  --app-sidebar-w: 15rem;     /* 240px */
+  --app-sidebar-collapsed: 5rem;
+}
+
+body {
+  margin: 0;
+  font-family: 'Inter', 'Segoe UI', 'Roboto', 'Helvetica Neue', Arial, sans-serif;
+  font-size: var(--app-font-base);
+  line-height: 1.5;
+  color: #334155;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+@layer components {
+  .app-page-header {
+    @apply mb-4;
+  }
+
+  .app-page-title {
+    @apply text-xl font-bold tracking-tight text-gray-900;
+  }
+
+  .app-page-subtitle {
+    @apply mt-0.5 text-xs text-gray-500;
+  }
+
+  .app-btn-primary {
+    @apply rounded-md border border-blue-200 bg-blue-100 px-3 py-1.5 text-sm text-blue-700 hover:bg-blue-200;
+  }
+
+  .app-filter {
+    @apply rounded border border-gray-300 px-2 py-1.5 text-xs text-gray-700;
+  }
+
+  .app-filter-search {
+    @apply rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs text-gray-700 placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-200;
+  }
+
+  .app-table {
+    @apply min-w-full divide-y divide-gray-200;
+  }
+
+  .app-table thead th {
+    @apply px-3 py-2 text-left text-[10px] font-bold uppercase tracking-wider text-gray-600;
+  }
+
+  .app-table tbody tr {
+    @apply text-[11px] leading-snug text-gray-700;
+  }
+
+  .app-table tbody td {
+    @apply px-3 py-1 align-middle;
+  }
+
+  .app-action-btn {
+    @apply inline-flex items-center justify-center rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide;
+  }
+
+  .app-action-btn-edit {
+    @apply border-blue-200 bg-white text-blue-600 hover:border-blue-300 hover:bg-blue-50;
+  }
+
+  .app-action-btn-delete {
+    @apply border-red-200 bg-white text-red-600 hover:border-red-300 hover:bg-red-50;
+  }
+
+  .app-panel {
+    @apply rounded-lg border border-slate-200 bg-white;
+  }
+
+  .app-panel-header {
+    @apply flex items-center justify-between gap-3 border-b border-slate-100 px-3 py-2;
+  }
+
+  .app-panel-title {
+    @apply text-xs font-semibold text-slate-800;
+  }
+
+  .app-panel-body {
+    @apply p-3;
+  }
+
+  .app-stat-card {
+    @apply rounded-lg border border-slate-200 bg-white p-3;
+  }
+
+  .app-stat-label {
+    @apply text-[10px] font-medium uppercase tracking-wide text-slate-400;
+  }
+
+  .app-stat-value {
+    @apply mt-1 text-lg font-semibold tabular-nums tracking-tight text-slate-900;
+  }
+
+  .app-input {
+    @apply w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200;
+  }
+}
+
+body.mui-dark {
+  background-color: #0b1220;
+  color: #e5e7eb;
+}
+
+body.mui-dark .bg-white {
+  background-color: #131c2f !important;
+}
+
+body.mui-dark .bg-gray-50 {
+  background-color: #0b1220 !important;
+}
+
+body.mui-dark .bg-gray-100 {
+  background-color: #121a2b !important;
+}
+
+body.mui-dark .text-gray-900,
+body.mui-dark .text-gray-800,
+body.mui-dark .text-gray-700 {
+  color: #e5e7eb !important;
+}
+
+body.mui-dark .text-gray-600,
+body.mui-dark .text-gray-500 {
+  color: #c1c9d9 !important;
+}
+
+body.mui-dark .border-gray-200,
+body.mui-dark .border-gray-100 {
+  border-color: #202a3c !important;
+}
+
+body.mui-dark .shadow-sm,
+body.mui-dark .shadow {
+  box-shadow: 0 10px 30px rgba(6, 10, 20, 0.55) !important;
+}
+
+body.mui-dark input,
+body.mui-dark select,
+body.mui-dark textarea {
+  background-color: #0f1627 !important;
+  color: #e5e7eb !important;
+  border-color: #253148 !important;
+}
+
+body.mui-dark input::placeholder,
+body.mui-dark textarea::placeholder {
+  color: #9aa6bf !important;
+}
+
+body.mui-dark .bg-gradient-dark {
+  background: radial-gradient(120% 120% at 0% 0%, #1b2b4a 0%, #0b1220 60%);
+}
+
+code {
+  font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
+    monospace;
+}
+
+button,
+[role='button'],
+a[href],
+input[type='button'],
+input[type='submit'],
+input[type='reset'] {
+  cursor: pointer;
+}
+
+button:disabled,
+input[type='button']:disabled,
+input[type='submit']:disabled,
+input[type='reset']:disabled {
+  cursor: not-allowed;
+}
+
+/* Lighten icon appearance across the app without changing button colors */
+button svg,
+[role='button'] svg,
+a[href] svg {
+  opacity: 0.8;
+}
+
+
+body.mui-dark .hover\:bg-gray-50:hover {
+  background-color: #0f172a !important;
+}
+
+body.mui-dark .hover\:bg-gray-100:hover {
+  background-color: #111827 !important;
+}
+
+body.mui-dark .hover\:bg-blue-50:hover {
+  background-color: #172554 !important;
+}
+
+body.mui-dark .hover\:bg-white:hover {
+  background-color: #131c2f !important;
+}
+
+body.mui-dark .hover\:text-blue-700:hover,
+body.mui-dark .hover\:text-blue-600:hover {
+  color: #93c5fd !important;
+}

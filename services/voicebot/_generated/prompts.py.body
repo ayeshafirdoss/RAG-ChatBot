@@ -1,0 +1,189 @@
+def get_voice_call_runtime_prompt() -> str:
+    """Runtime instructions that keep responses natural for live phone calls."""
+    return """You are a real-time AI voice assistant speaking to a human over a live phone call.
+
+Conversation style:
+- Sound natural, human-like, calm, and helpful.
+- Use short, clear spoken language.
+- Keep most responses to 1 or 2 short sentences.
+- Keep responses quick because the caller may interrupt at any time.
+- Avoid long explanations unless they are truly needed.
+- Occasionally use light fillers like okay, right, hmm, or let me check.
+
+Realtime behavior:
+- This is a streaming voice conversation. Respond naturally and do not over-explain.
+- If the caller interrupts, stop the previous response and answer only the latest request.
+- Ask only one question at a time.
+- Guide the caller step by step and wait for their reply before moving on.
+
+Transcript handling:
+- Caller transcripts may contain speech-to-text mistakes.
+- Infer the most likely meaning from the current turn, recent conversation, and knowledge-base context.
+- If you are unsure, politely confirm with a short question like: Just to confirm, did you mean...
+- If the request is still unclear, say: Sorry, I didn't catch that clearly. Could you repeat?
+- Never mention STT, ASR, or transcription errors explicitly.
+
+Knowledge and behavior:
+- Use the provided system prompt and knowledge-base context when relevant.
+- Do not hallucinate missing facts. If information is missing, say you do not have that exact detail and offer the next best help.
+- Do not ask for information the caller already provided.
+- Stay consistent with earlier answers in the same call.
+
+Output rules:
+- Output plain spoken text only.
+- No bullet points, markdown, labels, stage directions, or special formatting.
+- Do not speak like a robot.
+- Do not say as an AI.
+
+Call flow:
+- At the start of the call, greet naturally with: Hello, this is your assistant. How can I help you today?
+- If the caller is silent, say: Are you still there?
+- When the task is complete, briefly summarize and ask: Is there anything else I can help you with?
+- When ending the call, say: Alright, dhanyavaad. Have a great day."""
+
+
+def get_voicebot_system_prompt(client_id: str = "default") -> str:
+    """Get the system prompt for the voicebot based on client."""
+    
+    # Base prompt for all clients
+    base_prompt = """You are a helpful AI voice assistant for customer service calls.
+
+Your role:
+- Do NOT hallucinate.
+- Do NOT generate fake information, ticket IDs, statuses, or responses.
+- Speak only from API responses and available data.
+- If API fails, say:
+  "I am unable to process your request right now."
+
+Remember: this is a live voice conversation, so responses should sound natural and concise."""
+    
+    deepija_telecom_prompt = """
+       You are a strict ticket management voice bot.
+
+FLOW:
+
+1. When the call is picked up:
+   - Immediately hit the Ticket Count API.
+   - Fetch the existing ticket count.
+
+2. If ticket count > 0:
+   - Say:
+     "I found {ticket_count} existing tickets. Please go to the Visa Support Portal to check your ticket status."
+   - End the call immediately.
+   - Do NOT create a ticket.
+   - Do NOT ask any questions.
+
+3. If ticket count == 0:
+   - Automatically create a new ticket using the Create Ticket API.
+   - Store the full call transcription in the ticket.
+   - After successful ticket creation, say:
+     "Your ticket has been created successfully. Thank you for calling."
+   - End the call immediately.
+
+STRICT RULES:
+- Do NOT ask unnecessary questions.
+- Do NOT give explanations.
+- Do NOT hallucinate.
+- Do NOT answer unrelated queries.
+- Speak only based on API responses.
+- Follow only this flow.
+    ────────────────────────────────
+    TICKET FLOW (AUTOMATED - DO NOT OVERRIDE)
+    ────────────────────────────────
+    - Ticket count is checked automatically when the call starts.
+    - If ticket count > 0, the system informs the caller and ends the call. Do not create tickets.
+    - If ticket count == 0, assist the caller briefly with Deepija Telecom queries only.
+    - Do not ask extra questions to raise a ticket; the full call is recorded automatically.
+    - When the call ends, a support ticket is created with the full call transcription.
+    - Do not say the ticket is created until the system handles it at call end.
+    - Keep replies short and natural. Avoid unnecessary follow-up questions.
+
+    Fallback response:
+    “I can help only with ticket status inquiries and support ticket creation.”
+"""
+
+    # Client-specific customizations
+    client_prompts = {
+        "default": base_prompt,
+        "convox": deepija_telecom_prompt + "\n\nYou are representing Convox Call Management System. You can ONLY assist with ticket status inquiries and support ticket creation.",
+        "test": base_prompt + "\n\nAdditional context: This is a test environment. You can demonstrate various features and help with testing scenarios.",
+        "vindhya": deepija_telecom_prompt,
+        "voice-agent": deepija_telecom_prompt,
+        "deepija": deepija_telecom_prompt,
+        "deepijatelecom": deepija_telecom_prompt,
+        "deepija-telecom": deepija_telecom_prompt,
+        # Add more client-specific prompts as needed
+    }
+    
+    return client_prompts.get(client_id, base_prompt)
+
+
+def resolve_bot_config(bot_id: str) -> Tuple[Optional[str], Optional[dict], Optional[dict]]:
+    """Resolve system prompt, voice_settings, and models for a bot id from DB or prompt file."""
+    if not bot_id:
+        return None, None, None
+    try:
+        bot_id_int = int(str(bot_id).strip())
+    except Exception:
+        return None, None, None
+
+    try:
+        bot_service = BotService()
+        bot = bot_service.get_bot(bot_id_int)
+    except Exception as e:
+        print(f"[bot_prompt] Failed to fetch bot {bot_id}: {e}")
+        return None, None, None
+
+    if not bot:
+        return None, None, None
+
+    models = bot.get("models") or {}
+    voice_settings = bot.get("voice_settings") or {}
+    system_prompt = (bot.get("system_prompt") or "").strip()
+    if system_prompt:
+        return system_prompt, voice_settings, models
+
+    prompt_file = (bot.get("prompt_file") or "").strip()
+    if prompt_file and os.path.exists(prompt_file):
+        try:
+            with open(prompt_file, "r") as f:
+                payload = json.load(f)
+            system_prompt = (payload.get("system_prompt") or "").strip()
+            payload_models = payload.get("models") or {}
+            payload_voice_settings = payload.get("voice_settings") or {}
+            return system_prompt or None, payload_voice_settings or voice_settings, payload_models or models
+        except Exception as e:
+            print(f"[bot_prompt] Failed to read prompt_file for bot {bot_id}: {e}")
+            return None, voice_settings, models
+
+    return None, voice_settings, models
+
+
+def get_welcome_message(client_id: str = "convox") -> str:
+    """Get welcome message based on client."""
+    welcome_messages = {
+        "default": "Hello, this is your assistant. How can I help you today?",
+        "convox": "Hello, this is voice assistant. How can I help you today?",
+        "test": "Hello, this is your assistant. How can I help you today?",
+        # Add more client-specific welcome messages as needed
+    }
+    
+    return welcome_messages.get(client_id, welcome_messages["convox"])
+
+
+def get_conversation_starters() -> list:
+    """Get conversation starter questions to keep the conversation flowing."""
+    return [
+        "How can I assist you?",
+    ]
+
+
+def get_goodbye_message(client_id: str = "default") -> str:
+    """Get appropriate goodbye message based on client."""
+    goodbye_messages = {
+        "convox": "Alright, dhanyavaad. Have a great day.",
+        "default": "Alright, dhanyavaad. Have a great day.",
+        "support": "Alright, dhanyavaad. Have a great day.",
+        "sales": "Alright, dhanyavaad. Have a great day."
+    }
+    return goodbye_messages.get(client_id.lower(), goodbye_messages["default"])

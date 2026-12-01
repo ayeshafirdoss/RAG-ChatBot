@@ -1,0 +1,30 @@
+# 🔴 MUST IGNORE (huge)
+venv/
+venv-user/
+
+# Logs
+logs/
+*.log
+
+# Recordings / audio
+recordings/
+*.wav
+*.mp3
+
+# Frontend (if not needed in agent container)
+frontend/
+
+# Incoming data (if runtime generated)
+Incoming/
+
+# Git
+.git
+
+# Cache
+__pycache__/
+*.pyc
+
+# Temp
+tmp/
+temp/
+

@@ -1,0 +1,55 @@
+def pcm16_to_ulaw(data: bytes) -> bytes:
+    return audioop.lin2ulaw(data, 2)
+
+
+def ulaw_to_pcm16(data: bytes) -> bytes:
+    return audioop.ulaw2lin(data, 2)
+
+
+def _normalize_audio_encoding(value: str) -> str:
+    v = (value or "").strip().lower()
+    if v in {"mulaw", "pcmu", "g711u", "g711-ulaw"}:
+        return "mulaw"
+    if v in {"linear16", "pcm", "pcm_s16le", "s16le", "slin16", "pcm16"}:
+        return "linear16"
+    return "mulaw"
+
+
+def _normalize_sample_rate(value, default: int = SAMPLE_RATE) -> int:
+    try:
+        if value in (None, ""):
+            raise ValueError
+        sample_rate = int(float(value))
+        if sample_rate <= 0:
+            raise ValueError
+        return sample_rate
+    except (TypeError, ValueError):
+        return default
+
+
+def _extract_media_sample_rate(media_format: Optional[dict], default: int = SAMPLE_RATE) -> int:
+    if not isinstance(media_format, dict):
+        return default
+    for key in (
+        "sampleRate",
+        "sample_rate",
+        "sampleRateHz",
+        "sample_rate_hz",
+        "samplesPerSecond",
+        "samples_per_second",
+        "clockRate",
+        "clock_rate",
+    ):
+        if key in media_format:
+            return _normalize_sample_rate(media_format.get(key), default=default)
+    return default
+
+
+def _pcm_has_speech(pcm_data: bytes, threshold: int = 1200) -> bool:
+    """Return True when the PCM chunk looks like real speech, not line noise/silence."""
+    if not pcm_data:
+        return False
+    try:
+        return audioop.rms(pcm_data, 2) >= threshold
+    except Exception:
+        return False

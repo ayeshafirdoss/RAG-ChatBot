@@ -1,0 +1,24 @@
+[Unit]
+Description=LiveKit Campaign Queue Refiller (DB dial_queue)
+After=network.target livekit-api.service
+Requires=livekit-api.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/var/www/html/livekit
+LimitNOFILE=65535
+Environment=LOG_LEVEL=WARNING
+Environment=QUEUE_REFILL_POLL_SEC=1.0
+Environment=QUEUE_INITIAL_FILL=100
+Environment=QUEUE_REFILL_THRESHOLD=50
+Environment=QUEUE_REFILL_AMOUNT=50
+# If you want to include campaign_id=NULL dialing:
+# Environment=DIALER_INCLUDE_NULL_CAMPAIGN=1
+ExecStart=/var/www/html/livekit/venv-user/bin/python3 -m services.campaign_queue_refiller
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+

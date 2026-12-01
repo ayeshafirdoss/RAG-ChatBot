@@ -1,0 +1,20 @@
+[Unit]
+Description=LiveKit Modular Voicebot WebSocket Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dtel
+Group=dtel
+WorkingDirectory=/var/www/html/livekit
+Environment="PATH=/var/www/html/livekit/venv/bin:/usr/bin:/usr/local/bin"
+EnvironmentFile=-/var/www/html/livekit/.env
+ExecStart=/var/www/html/livekit/venv/bin/python3 /var/www/html/livekit/run_voicebot.py
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,29 @@
+[Unit]
+Description=LiveKit Dialer Tick Service (DB dial_queue)
+After=network.target livekit-api.service
+Requires=livekit-api.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/var/www/html/livekit
+LimitNOFILE=65535
+Environment=LOG_LEVEL=WARNING
+Environment=DISABLE_WEBSOCKET_VALIDATION=0
+Environment=DIALER_TICK_SEC=1.0
+Environment=DIALER_CPS=4
+Environment=DIALER_CPS_BUCKET_KEY=dialer:cps:global
+Environment=DIALER_CAMPAIGN_CACHE_TTL=10
+# Retry handling in dialer:
+# - mix: run some retries each tick without blocking new calls
+# - skip_new: legacy (if retries due, skip new calls)
+# - off: ignore retry_q (use separate retry scheduler service)
+Environment=DIALER_RETRY_MODE=mix
+Environment=DIALER_RETRY_MAX_PER_TICK=1
+ExecStart=/var/www/html/livekit/venv-user/bin/python3 -m services.dialer_tick_service
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+

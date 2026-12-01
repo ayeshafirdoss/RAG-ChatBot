@@ -1,0 +1,19 @@
+api_key: "APIJwWFe6fdbgsP"
+api_secret: "DUGyBMjLYnR0ODjIEd1rV2ZeqjCIPAYBTXQCdPHfXZj"
+ws_url: "http://172.17.13.141:7880"
+
+redis:
+  address: "localhost:6379"
+
+sip_port: 5060
+rtp_port:
+  start: 10000
+  end: 20000
+
+# Advertise public IP in SDP (server is on 172.17.13.141 behind 103.14.0.133 NAT)
+nat_1_to_1_ip: "103.14.0.133"
+
+health_port: 8080
+
+logging:
+  level: "info"

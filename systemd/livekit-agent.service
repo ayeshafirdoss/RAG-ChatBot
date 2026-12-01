@@ -1,0 +1,24 @@
+[Unit]
+Description=LiveKit AI Agent Service
+After=network.target
+
+[Service]
+Type=simple
+User=aditya
+Group=aditya
+WorkingDirectory=/var/www/html/livekit
+Environment="PATH=/var/www/html/livekit/venv/bin"
+# Load LiveKit/API keys (commonly stored here in this repo).
+EnvironmentFile=-/var/www/html/livekit/Incoming/.env.local
+# Use a dedicated agent name for bot-management voice testing to avoid clashing
+# with SIP/incoming workers that may also register "voice-agent".
+Environment="VOICE_TEST_AGENT_NAME=voice-test-agent"
+Environment="VOICE_TEST_AGENT_PORT=8084"
+ExecStart=/var/www/html/livekit/venv/bin/python -m services.agent
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+[Unit]
+Description=LiveKit Python API Server
+After=network.target livekit-server.service livekit-sip.service
+Requires=livekit-server.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/var/www/html/livekit
+Environment=DISABLE_WEBSOCKET_VALIDATION=1
+LimitNOFILE=65535
+ExecStart=/var/www/html/livekit/venv-user/bin/python3 /var/www/html/livekit/main.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

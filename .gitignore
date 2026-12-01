@@ -1,0 +1,204 @@
+
+# ==========================================
+# Python
+# ==========================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# ==========================================
+# Virtual environments
+# ==========================================
+venv/
+.venv/
+env/
+ENV/
+virtualenv/
+.python-version
+
+# ==========================================
+# Python testing and coverage
+# ==========================================
+.pytest_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+pytestdebug.log
+coverage.xml
+nosetests.xml
+.cache/
+.mypy_cache/
+.dmypy.json
+.pyre/
+.ruff_cache/
+
+# ==========================================
+# IDE and editor
+# ==========================================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ==========================================
+# Frontend dependencies and builds
+# ==========================================
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/dist_build/
+dist/
+build/
+.next/
+out/
+coverage/
+.npm/
+.yarn/cache/
+.yarn/unplugged/
+.yarn/build-state.yml
+
+# ==========================================
+# Logs
+# ==========================================
+*.log
+logs/
+log/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# ==========================================
+# Runtime and temporary files
+# ==========================================
+*.tmp
+*.temp
+*.bak
+*.old
+*.pid
+*.seed
+*.stackdump
+tmp/
+temp/
+
+# ==========================================
+# Audio, video and generated media
+# ==========================================
+*.wav
+*.mp3
+*.mp4
+*.pcm
+*.ogg
+*.flac
+*.m4a
+*.webm
+
+# ==========================================
+# Transcriptions and generated data
+# ==========================================
+voicebot_transcriptions/
+Incoming/
+recordings/
+transcripts/
+transcriptions/
+
+# ==========================================
+# Uploaded RAG documents
+# ==========================================
+convoxccs_prompt_templates/RAG-Document/
+prompt_templates/RAG-Document/
+
+# ==========================================
+# Database exports and backups
+# ==========================================
+*.sql
+*.sql.gz
+*.dump
+*.bak
+*.backup
+
+# ==========================================
+# CSV and Excel data exports
+# ==========================================
+*.csv
+*.xlsx
+*.xls
+
+# ==========================================
+# OS files
+# ==========================================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ==========================================
+# Archives and packages
+# ==========================================
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+
+# ==========================================
+# Load testing output
+# ==========================================
+load_test/
+load_tests/
+locust_report.html
+
+# ==========================================
+# Environment files and secrets
+# ==========================================
+
+# Ignore all .env files in every directory
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Explicit environment files
+/config/.env
+/config/env_data.env
+/frontend/.env
+
+# Allow sanitized example environment templates
+!.env.example
+!**/.env.example
+
+# Other secret and credential files
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+*.cer
+*.secret
+secrets/
+credentials/
+
+# ==========================================
+# Private configuration and local overrides
+# ==========================================
+config/servers.yaml

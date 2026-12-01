@@ -1,0 +1,61 @@
+def _resolve_groq_api_key() -> Optional[str]:
+    provider_cfg = get_provider_config("groq")
+    return (
+        os.getenv("GROQ_API_KEY")
+        or provider_cfg.get("api_key")
+        or provider_cfg.get("key")
+        or None
+    )
+
+
+def _resolve_azure_speech_settings() -> dict:
+    provider_cfg = get_provider_config("azure")
+    return {
+        "speech_key": (
+            os.getenv("AZURE_SPEECH_KEY")
+            or provider_cfg.get("speech_key")
+            or provider_cfg.get("key")
+            or None
+        ),
+        "speech_region": (
+            os.getenv("AZURE_SPEECH_REGION")
+            or provider_cfg.get("service_region")
+            or provider_cfg.get("speech_region")
+            or provider_cfg.get("region")
+            or None
+        ),
+        "speech_language": (
+            os.getenv("AZURE_SPEECH_LANGUAGE")
+            or provider_cfg.get("stt_language")
+            or provider_cfg.get("speech_language")
+            or provider_cfg.get("language")
+            or "en-IN"
+        ),
+        "tts_voice": (
+            os.getenv("AZURE_TTS_VOICE")
+            or provider_cfg.get("tts_voice")
+            or provider_cfg.get("voice")
+            or None
+        ),
+    }
+
+
+def _runtime_config_errors() -> list:
+    azure_cfg = _resolve_azure_speech_settings()
+    errors = []
+    if not azure_cfg["speech_key"]:
+        errors.append("AZURE_SPEECH_KEY is not configured")
+    if not azure_cfg["speech_region"]:
+        errors.append("AZURE_SPEECH_REGION is not configured")
+    if not _resolve_groq_api_key():
+        errors.append("GROQ_API_KEY is not configured")
+    return errors
+
+
+def _get_model_setting(payload: Optional[dict], *keys, default=None):
+    if not isinstance(payload, dict):
+        return default
+    for key in keys:
+        if key in payload and payload.get(key) is not None:
+            return payload.get(key)
+    return default

@@ -1,0 +1,15 @@
+[Unit]
+Description=Delete LiveKit stack logs older than retention days (default 30)
+After=network.target
+
+[Service]
+Type=oneshot
+User=dtel
+Group=dtel
+WorkingDirectory=/var/www/html/livekit
+Environment="PATH=/var/www/html/livekit/venv/bin:/usr/bin:/usr/local/bin"
+Environment="PYTHONDONTWRITEBYTECODE=1"
+# Optional overrides:
+# Environment="LOG_RETENTION_DAYS=30"
+# Environment="LOG_RETENTION_ROOTS=/var/www/html/livekit/logs,/var/www/html/livekit/voicebot_logs"
+ExecStart=/var/www/html/livekit/venv/bin/python3 /var/www/html/livekit/scripts/cleanup_logs_retention.py

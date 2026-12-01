@@ -1,0 +1,46 @@
+### **Sales_Service_Overview**
+
+**Intro**
+We provide cloud-based call center solutions to manage customer communication.
+
+---
+
+### **Client_Questions**
+
+* Current setup?
+* Inbound / Outbound / Both?
+* Key challenges?
+* Need automation or cost saving?
+
+---
+
+### **Services**
+
+* Call center software
+* IVR & routing
+* Dialer
+* CRM & ticketing
+* Omnichannel (Voice, WhatsApp, Email, Chat)
+* Voice bot & automation
+* Cloud (no infrastructure)
+
+---
+
+### **Benefits**
+
+* Better customer experience
+* Higher productivity
+* Lower cost
+* Easy scaling
+
+---
+
+### **How_It_Works**
+
+Cloud setup → Number connected → IVR/Bot/Agent → Dashboard → Reports
+
+---
+
+### **Closing**
+
+Schedule demo?

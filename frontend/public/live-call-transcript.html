@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Live Call Transcript</title>
+    <style>
+      :root {
+        --bg: #f7f7f8;
+        --bot: #e5e7eb;
+        --user: #2563eb;
+        --text: #111827;
+        --muted: #6b7280;
+        --card: #ffffff;
+        --border: #e5e7eb;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        font-family: "SF Pro Text", "Segoe UI", Helvetica, Arial, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+      }
+
+      .wrap {
+        max-width: 960px;
+        margin: 24px auto;
+        padding: 0 16px;
+      }
+
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.05);
+        overflow: hidden;
+      }
+
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 16px 20px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .title {
+        font-size: 18px;
+        font-weight: 600;
+      }
+
+      .filters {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .filters select {
+        padding: 6px 10px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        background: #fff;
+        color: var(--text);
+        font-size: 12px;
+      }
+
+      .chat {
+        height: 460px;
+        overflow-y: auto;
+        padding: 18px 16px 8px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        background: var(--bg);
+      }
+
+      .bubble {
+        max-width: 75%;
+        padding: 10px 14px;
+        border-radius: 16px;
+        line-height: 1.4;
+        font-size: 14px;
+        animation: fadeIn 240ms ease;
+        position: relative;
+        word-wrap: break-word;
+        white-space: pre-wrap;
+      }
+
+      .bubble.bot {
+        align-self: flex-start;
+        background: var(--bot);
+        color: var(--text);
+        border-bottom-left-radius: 6px;
+      }
+
+      .bubble.user {
+        align-self: flex-end;
+        background: var(--user);
+        color: #fff;
+        border-bottom-right-radius: 6px;
+      }
+
+      .meta {
+        margin-top: 6px;
+        font-size: 11px;
+        color: var(--muted);
+      }
+
+      .bubble.user .meta {
+        color: rgba(255, 255, 255, 0.8);
+        text-align: right;
+      }
+
+      .typing {
+        display: inline-flex;
+        gap: 4px;
+        align-items: center;
+      }
+
+      .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #9ca3af;
+        animation: blink 1.2s infinite;
+      }
+
+      .dot:nth-child(2) {
+        animation-delay: 0.2s;
+      }
+
+      .dot:nth-child(3) {
+        animation-delay: 0.4s;
+      }
+
+      @keyframes fadeIn {
+        from {
+          opacity: 0;
+          transform: translateY(6px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      @keyframes blink {
+        0%,
+        100% {
+          opacity: 0.2;
+        }
+        50% {
+          opacity: 1;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="card">
+        <div class="header">
+          <div class="title">Live Call Transcript</div>
+          <div class="filters">
+            <span>Call</span>
+            <select id="callSelect"></select>
+          </div>
+        </div>
+        <div id="chat" class="chat"></div>
+      </div>
+    </div>
+
+    <script>
+      const chatEl = document.getElementById("chat");
+      const callSelect = document.getElementById("callSelect");
+      let typingBubble = null;
+
+      function formatTimestamp(ts) {
+        if (!ts) return "";
+        return ts.replace(" IST", "");
+      }
+
+      function scrollToBottom() {
+        chatEl.scrollTop = chatEl.scrollHeight;
+      }
+
+      function addMessage(text, sender, timestamp) {
+        const bubble = document.createElement("div");
+        bubble.className = `bubble ${sender}`;
+
+        const message = document.createElement("div");
+        message.textContent = text;
+        bubble.appendChild(message);
+
+        const meta = document.createElement("div");
+        meta.className = "meta";
+        meta.textContent = formatTimestamp(timestamp);
+        bubble.appendChild(meta);
+
+        chatEl.appendChild(bubble);
+        scrollToBottom();
+      }
+
+      function setTyping(isTyping) {
+        if (isTyping && !typingBubble) {
+          typingBubble = document.createElement("div");
+          typingBubble.className = "bubble bot";
+          const typing = document.createElement("div");
+          typing.className = "typing";
+          typing.innerHTML = '<span class="dot"></span><span class="dot"></span><span class="dot"></span>';
+          typingBubble.appendChild(typing);
+          chatEl.appendChild(typingBubble);
+          scrollToBottom();
+        } else if (!isTyping && typingBubble) {
+          typingBubble.remove();
+          typingBubble = null;
+        }
+      }
+
+      function clearMessages() {
+        chatEl.innerHTML = "";
+        typingBubble = null;
+      }
+
+      async function loadTranscript(url) {
+        clearMessages();
+        setTyping(true);
+        try {
+          const res = await fetch(url);
+          const data = await res.json();
+          const entries = data.transcriptions || [];
+          entries.forEach((item) => {
+            const role = (item.role || "").toLowerCase();
+            const sender = role === "user" ? "user" : "bot";
+            addMessage(item.transcription || "", sender, item.timestamp);
+          });
+        } catch (e) {
+          addMessage("Failed to load transcript.", "bot", new Date().toISOString());
+        } finally {
+          setTyping(false);
+        }
+      }
+
+      function initCallSelector(calls) {
+        callSelect.innerHTML = "";
+        calls.forEach((call) => {
+          const opt = document.createElement("option");
+          opt.value = call.url;
+          opt.textContent = call.callSid;
+          callSelect.appendChild(opt);
+        });
+        if (calls.length) {
+          loadTranscript(calls[0].url);
+        }
+      }
+
+      // Example data source mapping (replace with backend API)
+      const callSources = [
+        {
+          callSid: "0976160f-65c8-49ec-9ebf-ea98ff048bac",
+          url: "/logs/transcript/2026-02-23/transcription_0976160f-65c8-49ec-9ebf-ea98ff048bac.json",
+        },
+      ];
+
+      callSelect.addEventListener("change", (e) => {
+        loadTranscript(e.target.value);
+      });
+
+      initCallSelector(callSources);
+
+      // Expose for real-time updates
+      window.addMessage = addMessage;
+      window.setTyping = setTyping;
+    </script>
+  </body>
+</html>

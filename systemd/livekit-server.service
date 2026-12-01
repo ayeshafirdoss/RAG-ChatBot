@@ -1,0 +1,16 @@
+[Unit]
+Description=LiveKit Server
+After=network.target redis.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/livekit
+Environment="LIVEKIT_KEYS=APICXpMy7DLv9fi: YdOuIqp3fA93kSyfG9h9gr4lUHiv9rSAsArjLJAPD3Q"
+ExecStart=/opt/livekit/livekit-server --config /var/www/html/livekit/config/livekit.yaml
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+

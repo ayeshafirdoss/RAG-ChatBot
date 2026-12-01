@@ -1,0 +1,187 @@
+async def process_transcript(transcript: str, connection, is_partial: bool = False):
+    """
+    Process the recognized transcript: log it, call Groq AI,
+    and if a valid reply is generated, send it via TTS.
+    """
+    transcript_summary = _summarize_text_for_log(transcript)
+    connection.logger.info(
+        f"[{connection.uuid}] Processing transcript partial={is_partial} text={transcript_summary}"
+    )
+    
+    # Only process if conversation is active
+    if not connection.conversation_active:
+        connection.logger.warning(
+            f"[{connection.uuid}] Conversation not active, ignoring transcript={transcript_summary}"
+        )
+        if connection.debug_logger:
+            connection.debug_logger.info(f"LLM_EVENT: transcript ignored - conversation not active")
+        return
+    
+    transcript_key = _claim_transcript_processing(connection, transcript, is_partial=is_partial)
+    if not transcript_key:
+        connection.logger.info(f"[{connection.uuid}] Skipping duplicate transcript={transcript_summary}")
+        if connection.debug_logger:
+            connection.debug_logger.info(
+                f"LLM_EVENT: duplicate transcript skipped - {transcript_summary}"
+            )
+        return
+
+    generation_id = None
+    try:
+        connection.active_response_task = asyncio.current_task()
+        generation_id = _start_response_generation(
+            connection,
+            reason="partial_transcript" if is_partial else "final_transcript",
+        )
+
+        # For partial transcripts, don't log to file (only final results)
+        if not is_partial:
+            connection.awaiting_stt_result = False
+            connection.interrupted_tts_message = ""
+            connection.user_currently_speaking = False
+            log_interaction(connection, "user", transcript)
+        if connection.debug_logger:
+            connection.debug_logger.info(
+                f"LLM_EVENT: calling Groq AI generation={generation_id} transcript={transcript_summary}"
+            )
+
+        # If we already offered transfer, handle yes/no before calling LLM.
+        if connection.transfer_offer_pending and not connection.transfer_initiated and not is_partial:
+            if _is_affirmative(transcript):
+                announce = "Sure, I will transfer your call to a human agent now."
+                connection.is_streaming = True
+                await connection.tts_queue.put(announce)
+                await _send_transfer_event(connection, reason="caller_confirmed_transfer")
+                connection.transfer_initiated = True
+                return
+            if _is_negative(transcript):
+                connection.transfer_offer_pending = False
+                reply = "Okay. Let me know if I can help with anything else."
+                connection.is_streaming = True
+                await connection.tts_queue.put(reply)
+                return
+        
+        # FIX 7: REDUCED RESPONSE DELAY - only apply if configured and not partial
+        if connection.response_delay_s > 0 and not is_partial:
+            await asyncio.sleep(min(connection.response_delay_s, 0.2))
+        
+        # Add explicit error handling around Groq AI call
+        try:
+            ai_response = await groq_ai_response(
+                transcript,
+                connection,
+                stream_to_tts=True,
+                generation_id=generation_id,
+            )
+        except Exception as e:
+            connection.logger.error(f"[{connection.uuid}] ERROR in groq_ai_response: {e}")
+            if connection.debug_logger:
+                connection.debug_logger.info(f"LLM_EVENT: ERROR in groq_ai_response: {e}")
+            # Return default response
+            ai_response = {
+                "query": transcript,
+                "predicted_intent": "error",
+                "intent_explanation": f"Error: {e}",
+                "action_response": "I'm sorry, I'm having trouble processing your request right now.",
+                "callstatus": "continue",
+                "status": "Error"
+            }
+
+        if not _response_generation_is_current(connection, generation_id):
+            connection.logger.info(
+                f"[{connection.uuid}] Discarding superseded response generation={generation_id}"
+            )
+            return
+        
+        content = ai_response.get("action_response", "")
+        connection.logger.info(
+            f"[{connection.uuid}] AI response content={_summarize_text_for_log(content)} "
+            f"generation={generation_id}"
+        )
+        
+        if content:
+            reply = remove_special_characters(content)
+            streamed_chunks = int(ai_response.get("streamed_chunks") or 0)
+
+            # Normalize out-of-scope replies to a consistent transfer offer.
+            if _is_out_of_scope_reply(reply) and not _is_transfer_offer(reply):
+                reply = OUT_OF_SCOPE_RESPONSE
+            if _is_transfer_offer(reply):
+                connection.transfer_offer_pending = True
+
+            connection.logger.info(
+                f"[{connection.uuid}] Streamed response prepared for TTS "
+                f"generation={generation_id} text={_summarize_text_for_log(reply)}"
+            )
+            if connection.debug_logger:
+                connection.debug_logger.info(
+                    f"LLM_EVENT: streamed response complete generation={generation_id} "
+                    f"content={_summarize_text_for_log(reply)}"
+                )
+
+            # Check if conversation should end
+            if ai_response.get("callstatus") == "endconversation" and not is_partial:
+                connection.logger.info(f"[{connection.uuid}] Conversation ending detected - sending graceful goodbye")
+                connection.conversation_active = False
+                if connection.debug_logger:
+                    connection.debug_logger.info(f"LLM_EVENT: conversation ending")
+
+                if (
+                    connection.ticket_flow_stage == "create_ticket_on_end"
+                    and not getattr(connection, "ticket_closing_message_spoken", False)
+                ):
+                    created = await _create_ticket_from_call(connection)
+                    if created:
+                        connection.ticket_closing_message_spoken = True
+                        reply = remove_special_characters(TICKET_CREATED_SUCCESS_MESSAGE)
+                        _append_assistant_message_to_log(connection, reply)
+                        connection.is_streaming = True
+                        connection.pending_hangup = True
+                        await connection.tts_queue.put(reply)
+                        connection.logger.info(
+                            f"[{connection.uuid}] Ticket created on conversation end; closing message queued"
+                        )
+                        return
+
+                # If the AI already said goodbye, don't send a second goodbye.
+                if _is_goodbye_text(reply):
+                    connection.pending_hangup = True
+                    if connection.debug_logger:
+                        connection.debug_logger.info(f"LLM_EVENT: goodbye already spoken; hangup pending")
+                else:
+                    # Send a final thank you message before ending
+                    final_message = get_goodbye_message(connection.client_id)
+                    print(f"[{connection.uuid}] Sending final message: {final_message}")
+                    connection.logger.info(f"[{connection.uuid}] Sending final message: {final_message}")
+                    
+                    # Send final message to TTS and set pending hangup flag
+                    final_reply = remove_special_characters(final_message)
+                    connection.is_streaming = True
+                    connection.pending_hangup = True
+                    await connection.tts_queue.put(final_reply)
+                    connection.logger.info(f"[{connection.uuid}] Final TTS message queued - hangup pending after completion")
+                    if connection.debug_logger:
+                        connection.debug_logger.info(f"LLM_EVENT: final message queued - hangup pending")
+                
+                # Note: Hangup will be triggered by TTS worker after completion
+            else:
+                # If the LLM already streamed chunks to TTS, do not enqueue the full reply again.
+                if streamed_chunks <= 0:
+                    connection.is_streaming = True
+                    await connection.tts_queue.put(reply)
+        else:
+            connection.logger.warning(f"[{connection.uuid}] No content in AI response")
+            if connection.debug_logger:
+                connection.debug_logger.info(f"LLM_EVENT: no response generated")
+                
+    except asyncio.CancelledError:
+        connection.logger.info(f"[{connection.uuid}] process_transcript cancelled generation={generation_id}")
+        raise
+    except Exception as e:
+        connection.logger.error(f"[{connection.uuid}] CRITICAL ERROR in process_transcript: {e}")
+        if connection.debug_logger:
+            connection.debug_logger.info(f"LLM_EVENT: CRITICAL ERROR in process_transcript: {e}")
+    finally:
+        if getattr(connection, "active_response_task", None) is asyncio.current_task():
+            connection.active_response_task = None
+        _finish_transcript_processing(connection, transcript_key, remember_recent=not is_partial)

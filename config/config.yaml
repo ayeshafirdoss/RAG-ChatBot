@@ -1,0 +1,154 @@
+# LiveKit Configuration File
+# All Python scripts read configuration from this file
+
+# LiveKit Server Configuration
+livekit:
+  http_url: "http://172.17.13.141:7880"
+  ws_url: "ws://172.17.13.141:7880"
+  # Must match LIVEKIT_KEYS in /etc/systemd/system/livekit-server.service
+  api_key: "APIT4ycV2etKKEf"
+  api_secret: "i8cyKRJnrjxyu0cD7yYU5ecLg4IUVIZcVeASBctnktJ"
+
+# SIP Trunk Configuration
+sip_trunk:
+  address: "172.17.13.199"
+  name: "median-server-trunk"
+
+# Outbound call transfer (SIP REFER) settings
+# When enabled, after an outbound SIP call becomes "active" we will transfer it to the destination DID/SIP URI.
+sip_transfer:
+  enabled: false
+  mode: "bridge"
+  trigger_from_did: "04065199624"
+  bridge_destination_did: "4065199615"
+  bridge_destination_uri: ""
+  bridge_trunk_address: "172.17.13.199"
+  bridge_trunk_name: "bridge-to-172.17.13.199"
+  transfer_to: "sip:4065199615@172.17.13.199:5060"
+  delay_seconds: 1
+
+
+# API Server Configuration
+api_server:
+  host: "0.0.0.0"
+  port: 8002
+
+# Webhook Logger Configuration
+webhook_logger:
+  host: "0.0.0.0"
+  port: 9802
+  logs_dir: "/var/www/html/livekit/logs/webhook"
+
+# Optional mirror for completed-call CDR payloads.
+# Primary vendor callbacks still go to each vendor's callback_url.
+cdr_mirror_webhook:
+  enabled: true
+  url: "http://127.0.0.1:9810/completed-call"
+  timeout_ms: 10000
+
+# Logs Configuration
+# Default layout:
+#   {root}/{tenant_id}/{direction}/{did}/{year}/{month}/{day}/{phone}/...
+# One file family per purpose (no sip_media/disconnect/vendor mirrors).
+logs:
+  base_dir: "/var/www/html/livekit/logs"
+  path_template: "{tenant_id}/{direction}/{did}/{year}/{month}/{day}/{phone}"
+  calls:
+    root: "/var/www/html/livekit/logs/calls"
+  sip:
+    root: "/var/www/html/livekit/logs/sip"
+  bridge:
+    root: "/var/www/html/livekit/logs/convox_bridge"
+  vendor:
+    # Mirror journalctl lines into per-call files under root (tenant/DID/date/phone).
+    enabled: true
+    root: "/var/www/html/livekit/logs/vendor"
+  webhook_dir: "/var/www/html/livekit/logs/webhook"
+  voicebot:
+    root: "/var/www/html/livekit/voicebot_logs"
+  transcripts:
+    root: "/var/www/html/livekit/Incoming/transcripts"
+    path_template: "{tenant_id}/{direction}/{did}/{year}/{month}/{day}"
+  transcriptions:
+    root: "/var/www/html/livekit/voicebot_transcriptions"
+  recordings:
+    root: "/var/www/html/livekit/recordings"
+  incoming_recordings:
+    root: "/var/www/html/livekit/Incoming/recordings"
+  website_api:
+    root: "/var/www/html/livekit/logs/website-api"
+    path_template: "{tenant_id}/{year}/{month}/{day}"
+  calls_dir: "/var/www/html/livekit/logs/calls"
+  sip_dir: "/var/www/html/livekit/logs/sip"
+
+# Call recordings via LiveKit Egress (disabled — use local Python mixer)
+egress_recording:
+  enabled: false
+  # Recording mode:
+  # - separate: save caller and bot tracks separately (lowest CPU)
+  # - combined: mix both tracks into one file after call ends (best-effort)
+  # - both: save separate + combined
+  mode: "combined"
+  # Audio-only room composite egress (started/stopped by adapter) for SIP calls.
+  # For high concurrency, prefer OGG/MP3 to reduce CPU + disk I/O vs MP4.
+  file_type: "MP3" # MP4/OGG/MP3
+  output_dir: "/var/www/html/livekit/recordings"
+
+# Local agent recording backend: python | egress
+# python = Incoming mixer (recommended; used for Call Reports + callbacks)
+recording:
+  backend: "python"
+  enabled: true
+
+# Database Configuration
+database:
+  host: "localhost"
+  port: 3306
+  user: "convox"
+  password: "convox"
+  database: "convoxcces_atp"
+  charset: "utf8mb4"
+  pool_min_size: 2
+  pool_max_size: 5
+
+sip_database:
+  host: "localhost"
+  port: 3306
+  user: "convox"
+  password: "convox"
+  database: "convox_sip_integration"
+  charset: "utf8mb4"
+  pool_min_size: 5
+  pool_max_size: 30
+
+# Mirror historical call_details into MongoDB when true/yes (SQL always runs).
+# Override with env MONGO_DB_INSERTION=true|false
+mongo_db_insertion: false
+
+mongodb:
+  uri: "mongodb://localhost:27017"
+  database: "call_management_historical"
+  # Monthly collection: {collection_prefix}_YYYYMM
+  collection_prefix: "convoxccs_call_details"
+
+
+# ============================================
+# CPASS BILLING CONFIGURATION
+# ============================================
+cpass:
+  base_url: "https://cpass.deepijatel.in/api/v2" 
+  voicebot:
+    module_id: 29   # ATP Voice Bot
+    service_type_id: 1
+    min_balance: 10
+
+# ============================================
+# RABBITMQ CONFIGURATION
+# ============================================
+rabbitmq:
+  host: "cpass.deepijatel.in"
+  port: 5672
+  vhost: "cpass_vhost"
+  exchange: "cpass_events"
+  username: "cpass_user"
+  password: "Dtel@123"

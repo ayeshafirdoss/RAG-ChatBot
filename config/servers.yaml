@@ -1,0 +1,139 @@
+# =============================================================================
+# Central server endpoints — edit THIS file to change IPs for the whole stack.
+# Loaded by utils/config.py and applied to MySQL / Redis / MongoDB / recordings.
+# Environment variables still override these values when set explicitly.
+# =============================================================================
+
+# This machine's identity (optional label)
+server_name: "livekit-primary"
+
+# Public identity used in status callbacks / CDR payloads.
+# Change IPs and domains HERE — do not hardcode them in Python.
+public:
+  server_ip: "192.168.75.145"          # e.g. this machine's public/LAN IP
+  domain: "convoxbots.deepijatel.in"      # e.g. aibot.example.com (optional)
+
+# Reject NEW calls when the host is overloaded (existing calls keep running).
+# Applied by CallService (API/campaign outbound) after patch-admission-control.sh.
+# G.711 bridge uses matching G711_MAX_* env vars in systemd.
+admission:
+  enabled: true
+  max_cpu_percent: 80          # reject when system CPU >= this
+  max_memory_percent: 90       # reject when RAM >= this (0 = disable)
+  max_concurrent_calls: 50     # hard cap on live/in-progress calls (0 = disable)
+  # Soft stop: also reject when concurrent >= ratio * max_concurrent_calls
+  reject_at_ratio: 0.80
+
+# MySQL (call DB / convoxccs_*)
+mysql:
+  host: "localhost"          # e.g. 172.21.22.124
+  port: 3306
+  user: "convox"
+  password: "convox"
+  database: "convoxcces_atp"
+  charset: "utf8mb4"
+
+# SIP integration MySQL (optional; falls back to mysql.* if omitted)
+sip_mysql:
+  host: "localhost"
+  port: 3306
+  user: "convox"
+  password: "convox"
+  database: "convox_sip_integration"
+  charset: "utf8mb4"
+
+# Redis (LiveKit server, egress, OTP, queues)
+redis:
+  host: "localhost"          # e.g. 172.21.22.124
+  port: 6379
+  db: 0
+  # password: ""
+  # username: ""
+
+# MongoDB (optional historical call_details mirror)
+mongodb:
+  host: "localhost"          # e.g. 172.21.22.124
+  port: 27017
+  database: "call_management_historical"
+  collection_prefix: "convoxccs_call_details"
+  # uri overrides host/port when set:
+  # uri: "mongodb://localhost:27017"
+
+# Recording / egress storage
+# - enabled: master on/off for call recordings (Incoming agent + Call Reports).
+#   Edit HERE — do not rely on Incoming/.env.local or env_data.env for installs.
+# - host: machine that owns the recording disk (for docs / remote mounts)
+# - public_base_url: prefixed onto relative recording paths in callbacks
+#   Example file path: recordings/{tenant}/incoming/{did}/.../{call_sid}.wav
+#   Callback URL:      {public_base_url}/recordings/{tenant}/.../{call_sid}.wav
+# - transcript_base_url: optional base for transcript links in CDR
+# - output_dir: MUST be mounted into livekit-egress container
+# - incoming_dir: Incoming agent mirror / upload path
+recording:
+  enabled: true  # true|false — single switch for call recording
+  host: "192.168.75.145"          # recording server IP
+  # Public URL prefix for status-callback recording_url.
+  # File on disk: /var/www/html/livekit/Incoming/recordings/.../call.wav
+  # Callback URL:  {public_base_url}/Incoming/recordings/.../call.wav
+  # Must match nginx locations under /livekit/
+  public_base_url: "https://convoxbots.deepijatel.in/livekit"
+  transcript_base_url: "https://convoxbots.deepijatel.in/livekit"
+  output_dir: "/var/www/html/livekit/recordings"
+  incoming_dir: "/var/www/html/livekit/Incoming/recordings"
+  backend: "python"              # python | egress
+
+# Call / voicebot / recording log path layout lives in config/config.yaml → logs.*
+# Default: {root}/{tenant_id}/{direction}/{did}/{year}/{month}/{day}/{phone}/
+# Edit logs.path_template (or per-section path_template) without code changes.
+
+# LiveKit media server host used by adapter, monitor tokens, LIVEKIT_URL / LIVEKIT_HTTP_URL.
+# Set host to "localhost" for local installs, or this machine's LAN/public IP for remote clients.
+# API keys still live in config.yaml → livekit.*; host/ports here override config.yaml URLs.
+livekit:
+  host: "192.168.75.145"   # e.g. localhost  OR  172.17.13.141
+  http_port: 7880
+  ws_port: 7880
+
+# Misc service endpoints (also exported to env when unset).
+# Change host/IP here — Python/JS should not hardcode localhost for these.
+services:
+  # Incoming agent vendor URL helper (Kapture / get-kapture-wsurl)
+  vendor_urls_endpoint: "http://localhost:9000"
+  # Host the API uses when rewriting public bot WS URLs to an internal address
+  internal_bot_ws_host: "localhost"
+  # Qdrant vector DB (RAG)
+  qdrant_url: "http://localhost:6333"
+
+# ---------------------------------------------------------------------------
+# Org UI / API authorization
+# ---------------------------------------------------------------------------
+# Y = validate login + tokens via convoxauth.deepijatel.in (current production).
+# N = local table login (convoxccs_local_auth_users) + JWTs signed with the same
+#     secret.key / JWT_SECRET. Existing API routes keep using Bearer access_token
+#     + user_refresh_token — no per-route changes.
+auth:
+  # N = login at http://convoxbots.deepijatel.in/login (no democpass redirect).
+  # Y = redirect to democpass; open this app from the CPASS product menu
+  #     with module_url = http://convoxbots.deepijatel.in/
+  external_auth_enabled: "Y"   # Y | N  (Y = democpass/convoxauth login)
+
+# CPASS billing API (pricing / wallet). Overrides config.yaml → cpass.* when set.
+# IMPORTANT: wallet/billing auth host is convoxauth (same as AUTH_API_BASE_URL),
+# not the marketing cpass.deepijatel.in host — wrong host → "Wallet not found".
+cpass:
+  base_url: "https://cpass.deepijatel.in/api/v2"
+  voicebot:
+    module_id: 29   # ATP Voice Bot (change here if consumer/listener need another id)
+    service_type_id: 1
+    min_balance: 10
+
+# CPASS RabbitMQ (pricing events). Overrides config.yaml → rabbitmq.* when set.
+# Edit host/credentials HERE — used by cpass_consumer_voicebot.py + voicebot_price_listener.
+rabbitmq:
+  host: "172.17.12.139"
+  port: 5672
+  vhost: "cpass_vhost"
+  exchange: "cpass_events"
+  username: "cpass_user"
+  password: "Dtel@123"
+  queue: "cpass_updates_voicebot"

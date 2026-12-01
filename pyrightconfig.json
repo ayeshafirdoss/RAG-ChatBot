@@ -1,0 +1,24 @@
+{
+  "venvPath": ".",
+  "venv": "venv",
+  "extraPaths": ["."],
+  "pythonVersion": "3.10",
+  "include": [
+    "api",
+    "services",
+    "repositories",
+    "adapters",
+    "utils",
+    "Incoming",
+    "bot_core",
+    "frontend"
+  ],
+  "exclude": [
+    "**/node_modules",
+    "**/venv",
+    "**/__pycache__",
+    "Incoming/recordings",
+    "recordings",
+    "logs"
+  ]
+}

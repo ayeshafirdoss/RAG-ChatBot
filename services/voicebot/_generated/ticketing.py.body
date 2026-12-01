@@ -1,0 +1,222 @@
+def _parse_ticket_count(ticket_result) -> int:
+    if not isinstance(ticket_result, dict):
+        return 0
+
+    count_keys = ["count", "ticket_count", "total", "total_count", "open_ticket_count"]
+    for key in count_keys:
+        value = ticket_result.get(key)
+        if value is not None:
+            try:
+                return int(value)
+            except Exception:
+                continue
+
+    if isinstance(ticket_result.get("data"), dict):
+        for key in count_keys:
+            value = ticket_result["data"].get(key)
+            if value is not None:
+                try:
+                    return int(value)
+                except Exception:
+                    continue
+
+    return 0
+
+
+DEEPija_TICKETING_CLIENT_IDS = {
+    "deepija",
+    "deepijatelecom",
+    "deepija-telecom",
+    "vindhya",
+    "voice-agent",
+    "convox",
+}
+
+
+TICKET_EXISTING_MESSAGE_TEMPLATE = (
+    "I found {count} existing tickets. "
+    "To check the status, please visit the Deepija Telecom Support Portal."
+)
+
+
+TICKET_CREATED_SUCCESS_MESSAGE = (
+    "Your ticket has been created successfully. Thank you for calling Deepija Telecom."
+)
+
+
+def _ticketing_flow_enabled(connection) -> bool:
+    client_id = (getattr(connection, "client_id", None) or "").strip().lower()
+    return client_id in DEEPija_TICKETING_CLIENT_IDS
+
+
+def _build_call_transcription(connection) -> str:
+    lines = []
+    for msg in getattr(connection, "message_log", []) or []:
+        role = (msg.get("role") or "unknown").strip().lower()
+        content = " ".join(str(msg.get("content") or "").split())
+        if not content:
+            continue
+        speaker = "Caller" if role == "user" else "Assistant"
+        lines.append(f"{speaker}: {content}")
+
+    log_file = getattr(connection, "log_file", None)
+    if not lines and log_file and os.path.exists(log_file):
+        try:
+            with open(log_file, "r") as f:
+                log_data = json.load(f)
+            for item in log_data.get("transcriptions") or []:
+                role = (item.get("role") or "unknown").strip().lower()
+                content = " ".join(str(item.get("transcription") or "").split())
+                if not content:
+                    continue
+                speaker = "Caller" if role == "user" else "Assistant"
+                lines.append(f"{speaker}: {content}")
+        except Exception as e:
+            connection.logger.warning(
+                f"[{connection.uuid}] Failed to read transcription log for ticket: {e}"
+            )
+
+    return "\n".join(lines).strip() or "Voice call - no transcript captured."
+
+
+def _append_assistant_message_to_log(connection, message: str) -> None:
+    interaction_log = {
+        "role": "assistant",
+        "content": _clip_message_log_content(message),
+    }
+    connection.message_log.append(interaction_log)
+    if connection.log_file:
+        append_transcription(connection.log_file, interaction_log)
+
+
+async def _create_ticket_from_call(connection) -> bool:
+    if getattr(connection, "ticket_created", False):
+        return True
+    if connection.ticket_flow_stage != "create_ticket_on_end":
+        return False
+    if not connection.org_customer_id:
+        connection.logger.warning(f"[{connection.uuid}] Cannot create ticket without org_customer_id")
+        return False
+
+    transcript = _build_call_transcription(connection)
+    ticket_data = {
+        "org_account_id": "ACC1722",
+        "customer_name": connection.customer_name or "Voice Bot Customer",
+        "email": "user@example.com",
+        "phone_number": connection.caller_mobile,
+        "org_customer_id": connection.org_customer_id,
+        "department_id": 1,
+        "team_id": 13,
+        "comment": transcript,
+    }
+
+    try:
+        connection.logger.info(
+            f"[{connection.uuid}] Creating ticket with transcript_len={len(transcript)}"
+        )
+        ticket_response = await asyncio.to_thread(create_ticket, ticket_data)
+        if isinstance(ticket_response, dict) and ticket_response.get("error"):
+            connection.logger.error(
+                f"[{connection.uuid}] Ticket creation failed: {ticket_response.get('error')}"
+            )
+            connection.ticket_flow_stage = "ticket_creation_failed"
+            return False
+
+        connection.ticket_created = True
+        connection.ticket_flow_stage = "ticket_created"
+        connection.logger.info(f"[{connection.uuid}] Ticket created successfully")
+        return True
+    except Exception as e:
+        connection.logger.error(f"[{connection.uuid}] Error creating ticket: {e}")
+        connection.ticket_flow_stage = "ticket_creation_failed"
+        return False
+
+
+async def _speak_and_end_call(connection, message: str) -> None:
+    cleaned = remove_special_characters(message)
+    if not cleaned:
+        return
+    connection.conversation_active = False
+    connection.is_streaming = True
+    _append_assistant_message_to_log(connection, cleaned)
+    await connection.tts_queue.put(cleaned)
+    connection.pending_hangup = True
+    connection.logger.info(
+        f"[{connection.uuid}] Ticket flow closing message queued: {_summarize_text_for_log(cleaned)}"
+    )
+
+
+async def _wait_for_hangup_complete(connection, timeout_s: float = 20.0) -> None:
+    if not getattr(connection, "pending_hangup", False):
+        return
+    try:
+        await asyncio.wait_for(connection.hangup_complete_event.wait(), timeout=timeout_s)
+    except asyncio.TimeoutError:
+        connection.logger.warning(
+            f"[{connection.uuid}] Timed out waiting for ticket-flow hangup after {timeout_s}s"
+        )
+
+
+async def _initialize_ticketing_on_call_start(connection) -> Optional[str]:
+    """
+    Identify customer and fetch ticket count on call start.
+    Returns:
+      - "hangup_existing" when tickets already exist
+      - "record_for_ticket" when count is zero and ticket should be created at call end
+      - None when ticketing flow does not apply or lookup fails
+    """
+    if not _ticketing_flow_enabled(connection):
+        return None
+    if not connection.caller_mobile:
+        connection.logger.info(f"[{connection.uuid}] Ticketing skipped - caller mobile missing")
+        return None
+
+    try:
+        customer = await asyncio.to_thread(identify_customer, connection.caller_mobile)
+        if not (customer and customer.get("status")):
+            connection.logger.warning(f"[{connection.uuid}] Customer identification failed")
+            return None
+
+        connection.customer_identified = True
+        connection.customer_name = (
+            customer.get("customer_name")
+            or customer.get("name")
+            or customer.get("customerName")
+            or "Voice Bot Customer"
+        )
+        connection.org_customer_id = customer.get("org_customer_id")
+        if not connection.org_customer_id:
+            connection.logger.warning(f"[{connection.uuid}] org_customer_id missing after identification")
+            return None
+
+        ticket_result = await asyncio.to_thread(get_ticket_count, connection.org_customer_id)
+        connection.ticket_count = _parse_ticket_count(ticket_result)
+        connection.logger.info(f"[{connection.uuid}] Ticket count fetched: {connection.ticket_count}")
+
+        if connection.ticket_count > 0:
+            connection.ticket_flow_stage = "existing_tickets_closed"
+            connection.ticketing_exit_message = TICKET_EXISTING_MESSAGE_TEMPLATE.format(
+                count=connection.ticket_count
+            )
+            return "hangup_existing"
+
+        connection.ticket_flow_stage = "create_ticket_on_end"
+        return "record_for_ticket"
+    except Exception as e:
+        connection.logger.error(f"[{connection.uuid}] Ticketing initialization failed: {e}")
+        return None
+
+
+async def _finalize_ticket_on_call_end(connection) -> None:
+    if connection.ticket_flow_stage != "create_ticket_on_end":
+        return
+    if getattr(connection, "ticket_closing_message_spoken", False):
+        return
+
+    created = await _create_ticket_from_call(connection)
+    if not created:
+        return
+
+    connection.ticket_closing_message_spoken = True
+    await _speak_and_end_call(connection, TICKET_CREATED_SUCCESS_MESSAGE)
+    await _wait_for_hangup_complete(connection)
